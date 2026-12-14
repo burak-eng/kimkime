@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Kimkime</string>
+    <string name="title_activity_main">Kimkime</string>
+    <string name="package_name">com.kimkime.app</string>
+    <string name="custom_url_scheme">com.kimkime.app</string>
+</resources>

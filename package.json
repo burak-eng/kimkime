@@ -15,5 +15,10 @@
   "license": "UNLICENSED",
   "dependencies": {
     "express": "^5.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/cli": "^8.7.1",
+    "@capacitor/core": "^8.7.1"
   }
 }

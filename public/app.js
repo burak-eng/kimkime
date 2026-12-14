@@ -37,6 +37,7 @@ const SPLIT_LABEL = { equal: 'Eşit', exact: 'Tutar', percent: 'Yüzde', shares:
 const TABS = [['masraflar', 'Masraflar'], ['bakiye', 'Bakiyeler'], ['liste', 'Liste'], ['grafik', 'Grafikler'], ['akis', 'Akış'], ['ayarlar', 'Ayarlar']];
 
 const S = { me: null, meta: null, g: null, members: [], debts: [], byId: new Map() };
+const IN_APP = navigator.userAgent.includes('KimkimeApp'); // Android uygulamasının içinde mi?
 
 /* ---------------- Biçimlendirme ---------------- */
 function money(k, cur = S.g?.currency || 'TRY') {
@@ -879,7 +880,8 @@ function renderProfile() {
     <div class="hint">Hesabını silmek için bütün gruplarda borç ve alacağının kapanmış olması gerekir. Silince adın ve e-postan kalıcı olarak kaldırılır.</div>
   </div>
   <button class="btn plain block" id="pf-logout">Çıkış yap</button>
-  <p class="footer-note">Kimkime v1.0</p>`;
+  ${IN_APP ? '<a class="btn plain block" href="http://localhost/?change=1" style="margin-top:8px">🔌 Sunucu adresini değiştir</a>' : ''}
+  <p class="footer-note">Kimkime v1.0${IN_APP ? ' · Android' : ''}</p>`;
   const drawAv = () => { $('#pf-av').innerHTML = av({ ...me, ...st }, 'lg'); };
   $('#pf-avatars').addEventListener('click', (e) => { const b = e.target.closest('[data-av]'); if (!b) return; st.avatar = b.dataset.av; $$('#pf-avatars button').forEach((x) => x.classList.toggle('on', x === b)); drawAv(); });
   $('#pf-colors').addEventListener('click', (e) => { const b = e.target.closest('[data-color]'); if (!b) return; st.color = b.dataset.color; $$('#pf-colors button').forEach((x) => x.classList.toggle('on', x === b)); drawAv(); });
