@@ -7,18 +7,24 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning server.js",
     "demo": "node --disable-warning=ExperimentalWarning scripts/demo.js",
-    "test": "node --disable-warning=ExperimentalWarning --test \"tests/*.test.js\""
+    "test": "node --disable-warning=ExperimentalWarning --test \"tests/*.test.js\"",
+    "build:mobile": "node scripts/build-mobile.js",
+    "apk": "node scripts/build-mobile.js && npx cap sync android && cd android && gradlew.bat assembleDebug"
   },
   "engines": {
     "node": ">=22.13"
   },
   "license": "UNLICENSED",
   "dependencies": {
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/share": "^8.0.3",
     "express": "^5.2.1"
   },
   "devDependencies": {
     "@capacitor/android": "^8.7.1",
     "@capacitor/cli": "^8.7.1",
-    "@capacitor/core": "^8.7.1"
+    "@capacitor/core": "^8.7.1",
+    "esbuild": "^0.28.2",
+    "sql.js": "^1.17.0"
   }
 }

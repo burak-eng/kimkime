@@ -37,7 +37,7 @@ const SPLIT_LABEL = { equal: 'Eşit', exact: 'Tutar', percent: 'Yüzde', shares:
 const TABS = [['masraflar', 'Masraflar'], ['bakiye', 'Bakiyeler'], ['liste', 'Liste'], ['grafik', 'Grafikler'], ['akis', 'Akış'], ['ayarlar', 'Ayarlar']];
 
 const S = { me: null, meta: null, g: null, members: [], debts: [], byId: new Map() };
-const IN_APP = navigator.userAgent.includes('KimkimeApp'); // Android uygulamasının içinde mi?
+const LOCAL = !!window.KK_LOCAL; // Telefon uygulaması: veriler cihazda, giriş/davet yok
 
 /* ---------------- Biçimlendirme ---------------- */
 function money(k, cur = S.g?.currency || 'TRY') {
@@ -204,6 +204,7 @@ async function route() {
     try { S.me = (await fetchMe()) || false; } catch { S.me = false; }
   }
   if (parts[0] === 'kvkk') return renderKvkk();
+  if (!S.me && LOCAL) return renderWelcome();
   if (!S.me) {
     if (parts[0] === 'katil') sessionStorage.setItem('kk_after', location.hash);
     return renderAuth(parts[0] === 'katil' ? 'register' : 'login');
@@ -271,6 +272,53 @@ function renderAuth(mode) {
   });
 }
 
+/* ---------------- Telefon: ilk açılış ---------------- */
+function renderWelcome() {
+  root.innerHTML = `
+  <div class="auth">
+    <div class="hero">
+      <div class="logo-mark big" style="margin:0 auto">₺</div>
+      <h1>Kimkime</h1>
+      <p>Ev arkadaşları, tatil grupları ve yurt odaları için ortak masrafları kolayca bölüş.</p>
+    </div>
+    <div class="features">
+      <div>🧮 Borçları sadeleştirir</div><div>🏦 IBAN tek dokunuşla</div>
+      <div>💬 WhatsApp hatırlatma</div><div>🔁 Kira & aidat otomatik</div>
+      <div>🛒 Ortak market listesi</div><div>📊 Harcama grafikleri</div></div>
+    <form class="card" id="welcomeForm" novalidate>
+      <div class="field"><label for="w-name">Adın ne?</label><input class="input" id="w-name" name="name" autocomplete="given-name" maxlength="40" required placeholder="Örn. Burak"></div>
+      <button class="btn block" type="submit">Başla</button>
+      <p class="err" id="wErr"></p>
+      <div class="hint" style="text-align:center">Hesap ya da internet gerekmez. Bütün veriler bu telefonda saklanır.</div>
+    </form>
+  </div>`;
+  $('#welcomeForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('POST', '/local/setup', { name: $('#w-name').value });
+      S.me = await fetchMe();
+      toast(`Hoş geldin ${S.me.name}! 🎉`);
+      route();
+    } catch (err) { $('#wErr').textContent = err.message; }
+  });
+}
+
+// Telefonda dosya paylaşma (CSV, yedek): Android paylaş menüsü açılır
+async function shareFile(name, mime, text) {
+  const cap = window.Capacitor?.Plugins;
+  if (cap?.Filesystem && cap?.Share) {
+    const b64 = btoa(unescape(encodeURIComponent(text)));
+    const { uri } = await cap.Filesystem.writeFile({ path: name, data: b64, directory: 'CACHE' });
+    await cap.Share.share({ title: name, files: [uri] });
+    return;
+  }
+  const file = new File([text], name, { type: mime });
+  if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
 /* ---------------- Ana sayfa ---------------- */
 async function renderDashboard() {
   const d = await api('GET', '/dashboard');
@@ -302,7 +350,7 @@ async function renderDashboard() {
         : g.balance > 0 ? `<small class="pos">alacağın</small><span class="amt pos">${money(g.balance, g.currency)}</span>`
           : `<small class="neg">borcun</small><span class="amt neg">${money(-g.balance, g.currency)}</span>`}</div>
     </a>`).join('')}</div>`
-    : `<div class="card empty"><div class="e">🏡</div><b>Henüz bir grubun yok</b>Ev arkadaşlarınla, tatil ekibinle ya da yurt odanla bir grup kur. Arkadaşlarını davet linkiyle çağır.<div style="margin-top:14px"><button class="btn" data-act="newGroup">İlk grubunu kur</button></div></div>`}
+    : `<div class="card empty"><div class="e">🏡</div><b>Henüz bir grubun yok</b>Ev arkadaşlarınla, tatil ekibinle ya da yurt odanla bir grup kur. ${LOCAL ? 'Arkadaşlarını isimleriyle ekle.' : 'Arkadaşlarını davet linkiyle çağır.'}<div style="margin-top:14px"><button class="btn" data-act="newGroup">İlk grubunu kur</button></div></div>`}
   ${d.activity.length ? `<div class="section-title"><span>Son hareketler</span></div>
   <div class="list">${d.activity.map((a) => `
     <a class="item" href="#/g/${a.groupId}/akis">
@@ -324,7 +372,7 @@ function openNewGroup() {
     <div class="field"><label for="ng-cur">Para birimi</label><select class="input" id="ng-cur"><option value="TRY">₺ Türk Lirası</option><option value="EUR">€ Euro</option><option value="USD">$ Dolar</option><option value="GBP">£ Sterlin</option></select></div>
     <div class="field"><label for="ng-guest">Kişi ekle <span class="muted" style="font-weight:400">(isteğe bağlı)</span></label>
       <div class="shop-add" style="margin:0"><input class="input" id="ng-guest" maxlength="40" placeholder="Arkadaşının adı"><button class="btn ghost" type="button" data-x="addGuest">Ekle</button></div>
-      <div class="hint">Uygulamaya hiç girmeyecek olsa bile ekleyebilirsin. İsterlerse sonra davet linkiyle gelip kendi kayıtlarını üstlenirler.</div>
+      <div class="hint">${LOCAL ? 'Grupta kimler varsa isimlerini ekle. Sonradan da ekleyebilirsin.' : 'Uygulamaya hiç girmeyecek olsa bile ekleyebilirsin. İsterlerse sonra davet linkiyle gelip kendi kayıtlarını üstlenirler.'}</div>
       <div class="chips" id="ng-guests" style="margin-top:8px"></div></div>
     <button class="btn block" data-x="create">Grubu kur</button><p class="err" id="ng-err"></p>`);
   const drawGuests = () => { $('#ng-guests', el).innerHTML = guests.map((g, i) => `<span class="pick">👤 ${esc(g)} <button type="button" data-x="rmGuest" data-i="${i}" style="border:0;background:none;padding:0;color:inherit">✕</button></span>`).join(''); };
@@ -369,7 +417,7 @@ async function renderGroup(id, tab) {
   <header class="topbar">
     <a class="icon-btn" href="#/" aria-label="Geri">←</a>
     <h1><span>${esc(g.emoji)}</span><span class="t">${esc(g.name)}</span></h1>
-    <button class="icon-btn" data-act="invite" aria-label="Davet et">👥</button>
+    ${LOCAL ? `<a class="icon-btn" href="#/g/${g.id}/ayarlar" aria-label="Grup ayarları">⚙️</a>` : '<button class="icon-btn" data-act="invite" aria-label="Davet et">👥</button>'}
   </header>
   <div class="card" style="display:flex;align-items:center;gap:14px">
     <div style="flex:1">
@@ -460,7 +508,7 @@ async function tabBalances(body) {
     <div class="card">${S.members.map((m) => `
       <div class="bal-row">${av(m)}
         <div style="flex:1;min-width:0"><div style="display:flex;justify-content:space-between;gap:8px">
-          <span class="name">${esc(m.id === S.me.id ? `${m.name} (sen)` : m.name)}${m.isGuest ? ' <span class="chip">misafir</span>' : ''}</span>
+          <span class="name">${esc(m.id === S.me.id ? `${m.name} (sen)` : m.name)}${m.isGuest && !LOCAL ? ' <span class="chip">misafir</span>' : ''}</span>
           <b class="${m.balance > 0 ? 'pos' : m.balance < 0 ? 'neg' : 'muted'}">${m.balance === 0 ? '—' : (m.balance > 0 ? '+' : '−') + money(Math.abs(m.balance))}</b></div>
           <div class="bal-bar"><i style="width:${(Math.abs(m.balance) / max) * 100}%;background:${m.balance >= 0 ? 'var(--pos)' : 'var(--neg)'};opacity:.7"></i></div>
         </div></div>`).join('')}
@@ -562,17 +610,17 @@ async function tabSettings(body) {
   const rec = await api('GET', `/groups/${S.g.id}/recurring`);
   const link = `${location.origin}/#/katil/${S.g.inviteCode}`;
   const admin = S.g.myRole === 'yonetici';
-  body.innerHTML = `
+  body.innerHTML = `${LOCAL ? '' : `
     <div class="card"><h2>Davet linki</h2>
       <div class="invite-box"><code>${esc(link)}</code><button class="btn ghost sm" data-act="copyInvite">Kopyala</button></div>
       <div class="btn-row" style="margin-top:10px"><button class="btn wa" data-act="shareInvite">💬 WhatsApp'ta gönder</button>${admin ? '<button class="btn plain" data-act="resetInvite">↻ Linki yenile</button>' : ''}</div>
       <div class="hint">Linke tıklayan herkes gruba katılabilir. Linkin yanlış kişilere gittiğini düşünüyorsan yenile, eski link geçersiz olur.</div>
-    </div>
+    </div>`}
     <div class="card"><h2>Üyeler (${S.members.length})</h2>
       ${S.members.map((m) => `<div class="bal-row">${av(m)}<div style="flex:1;min-width:0"><div class="name">${esc(m.name)}${m.id === S.me.id ? ' (sen)' : ''}</div>
-        <div class="muted" style="font-size:12px">${m.role === 'yonetici' ? 'Yönetici' : m.isGuest ? 'Misafir · uygulamaya girmedi' : 'Üye'}${m.iban ? ' · IBAN kayıtlı' : ''}</div></div>
+        <div class="muted" style="font-size:12px">${m.role === 'yonetici' ? 'Yönetici' : m.isGuest ? (LOCAL ? 'Kişi' : 'Misafir · uygulamaya girmedi') : 'Üye'}${m.iban ? ' · IBAN kayıtlı' : ''}</div></div>
         ${m.isGuest && admin ? `<button class="btn plain sm" data-act="removeGuest" data-uid="${m.id}">Çıkar</button>` : ''}</div>`).join('')}
-      <form class="shop-add" id="guestForm" style="margin:10px 0 0"><input class="input" name="name" maxlength="40" placeholder="Misafir ekle (uygulaması olmayan arkadaş)" required><button class="btn ghost">Ekle</button></form>
+      <form class="shop-add" id="guestForm" style="margin:10px 0 0"><input class="input" name="name" maxlength="40" placeholder="${LOCAL ? 'Kişi ekle (arkadaşının adı)' : 'Misafir ekle (uygulaması olmayan arkadaş)'}" required><button class="btn ghost">Ekle</button></form>
     </div>
     <div class="card"><h2>Tekrarlayan masraflar</h2>
       ${rec.recurring.length ? rec.recurring.map((r) => `<div class="bal-row"><div class="badge-ico">${(CAT[r.category] || CAT.diger).i}</div>
@@ -586,8 +634,9 @@ async function tabSettings(body) {
         <span class="switch"><input type="checkbox" id="gs-simplify" ${S.g.simplify ? 'checked' : ''}><span></span></span></label>
     </div>
     <div class="card"><h2>Diğer</h2>
-      <div class="btn-row"><a class="btn plain" href="/api/groups/${S.g.id}/export.csv" download>⬇️ Excel'e aktar (CSV)</a><button class="btn danger" data-act="leave">Gruptan ayrıl</button></div>
-      <div class="hint">Gruptan ayrılmak için önce bütün borç ve alacaklarının kapanmış olması gerekir.</div>
+      <div class="btn-row">${LOCAL ? '<button class="btn plain" data-act="shareCsv">📤 Excel dosyası (CSV) paylaş</button>' : `<a class="btn plain" href="/api/groups/${S.g.id}/export.csv" download>⬇️ Excel'e aktar (CSV)</a>`}
+        ${LOCAL ? '' : '<button class="btn danger" data-act="leave">Gruptan ayrıl</button>'}${admin ? '<button class="btn danger" data-act="deleteGroup">Grubu sil</button>' : ''}</div>
+      <div class="hint">${LOCAL ? 'Grubu silince bütün masrafları, ödemeleri ve listesi kalıcı olarak silinir.' : 'Gruptan ayrılmak için önce bütün borç ve alacaklarının kapanmış olması gerekir. Grubu sadece yönetici, grupta başka kayıtlı üye yokken silebilir.'}</div>
     </div>`;
   $('#guestForm', body).addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -857,7 +906,7 @@ function renderProfile() {
   const st = { avatar: me.avatar, color: me.color };
   root.innerHTML = `
   <header class="topbar"><a class="icon-btn" href="#/" aria-label="Geri">←</a><h1>Profilim</h1></header>
-  <div class="card" style="text-align:center"><span id="pf-av">${av(me, 'lg')}</span><div style="font-weight:750;font-size:18px;margin-top:8px">${esc(me.name)}</div><div class="muted" style="font-size:13px">${esc(me.email)}</div></div>
+  <div class="card" style="text-align:center"><span id="pf-av">${av(me, 'lg')}</span><div style="font-weight:750;font-size:18px;margin-top:8px">${esc(me.name)}</div>${LOCAL ? '' : `<div class="muted" style="font-size:13px">${esc(me.email)}</div>`}</div>
   <div class="card"><h2>Görünüm</h2>
     <div class="avatar-grid" id="pf-avatars">${S.meta.avatars.map((a) => `<button type="button" data-av="${a}" class="${a === me.avatar ? 'on' : ''}">${a}</button>`).join('')}</div>
     <div class="color-row" id="pf-colors" style="margin-top:12px">${S.meta.colors.map((c) => `<button type="button" data-color="${c}" class="${c === me.color ? 'on' : ''}" style="background:${c}" aria-label="Renk ${c}"></button>`).join('')}</div>
@@ -865,11 +914,15 @@ function renderProfile() {
   <div class="card"><h2>Bilgilerim</h2>
     <div class="field"><label for="pf-name">Adın</label><input class="input" id="pf-name" value="${esc(me.name)}" maxlength="40"></div>
     <div class="field"><label for="pf-iban">IBAN</label><input class="input" id="pf-iban" value="${esc(me.iban || '')}" placeholder="TR00 0000 0000 0000 0000 0000 00" autocomplete="off" style="font-family:ui-monospace,Consolas,monospace">
-      <div class="hint">Sana borcu olanlar tek dokunuşla kopyalayabilsin diye. Sadece grup arkadaşların görür.</div></div>
+      <div class="hint">${LOCAL ? 'WhatsApp hatırlatmalarına ve özetlere eklenir, arkadaşların sana kolayca para gönderir.' : 'Sana borcu olanlar tek dokunuşla kopyalayabilsin diye. Sadece grup arkadaşların görür.'}</div></div>
     <button class="btn block" id="pf-save">Kaydet</button><p class="err" id="pf-err"></p>
   </div>
   <div class="card"><h2>Tema</h2><div class="seg" id="pf-theme">${[['auto', 'Otomatik'], ['light', 'Açık'], ['dark', 'Koyu']].map(([k, l]) => `<button type="button" data-theme="${k}" class="${k === theme ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-  <div class="card"><h2>Şifre değiştir</h2>
+  ${LOCAL ? `<div class="card"><h2>Yedekleme</h2>
+    <p class="muted" style="margin-top:0;font-size:14px">Bütün veriler sadece bu telefonda. Telefon değiştirirsen ya da uygulamayı silersen kaybolmasın diye ara sıra yedek al (WhatsApp'ta kendine ya da Drive'a gönderebilirsin).</p>
+    <div class="btn-row"><button class="btn" id="pf-backup">📤 Yedeği paylaş</button><label class="btn plain" style="cursor:pointer">📥 Yedekten geri yükle<input type="file" id="pf-restore" accept=".kimkime,.txt,application/octet-stream,text/plain" hidden></label></div>
+  </div>
+  <div class="card"><h2>Gizlilik</h2><div class="btn-row"><a class="btn plain" href="#/kvkk">📄 Aydınlatma metni</a></div></div>` : `<div class="card"><h2>Şifre değiştir</h2>
     <form id="pf-pw"><div class="field"><input class="input" type="password" name="current" placeholder="Mevcut şifre" autocomplete="current-password" required></div>
     <div class="field"><input class="input" type="password" name="next" placeholder="Yeni şifre (en az 8 karakter)" autocomplete="new-password" minlength="8" required></div>
     <button class="btn ghost block">Şifreyi güncelle</button></form>
@@ -879,9 +932,8 @@ function renderProfile() {
     <button class="btn danger block" id="pf-delete" style="margin-top:8px">Hesabımı sil</button>
     <div class="hint">Hesabını silmek için bütün gruplarda borç ve alacağının kapanmış olması gerekir. Silince adın ve e-postan kalıcı olarak kaldırılır.</div>
   </div>
-  <button class="btn plain block" id="pf-logout">Çıkış yap</button>
-  ${IN_APP ? '<a class="btn plain block" href="http://localhost/?change=1" style="margin-top:8px">🔌 Sunucu adresini değiştir</a>' : ''}
-  <p class="footer-note">Kimkime v1.0${IN_APP ? ' · Android' : ''}</p>`;
+  <button class="btn plain block" id="pf-logout">Çıkış yap</button>`}
+  <p class="footer-note">Kimkime v1.1${LOCAL ? ' · Android' : ''}</p>`;
   const drawAv = () => { $('#pf-av').innerHTML = av({ ...me, ...st }, 'lg'); };
   $('#pf-avatars').addEventListener('click', (e) => { const b = e.target.closest('[data-av]'); if (!b) return; st.avatar = b.dataset.av; $$('#pf-avatars button').forEach((x) => x.classList.toggle('on', x === b)); drawAv(); });
   $('#pf-colors').addEventListener('click', (e) => { const b = e.target.closest('[data-color]'); if (!b) return; st.color = b.dataset.color; $$('#pf-colors button').forEach((x) => x.classList.toggle('on', x === b)); drawAv(); });
@@ -892,6 +944,25 @@ function renderProfile() {
       S.me = r.user; $('#pf-err').textContent = ''; $('#pf-iban').value = r.user.iban || ''; toast('Kaydedildi ✓');
     } catch (err) { $('#pf-err').textContent = err.message; }
   });
+  if (LOCAL) {
+    $('#pf-backup').addEventListener('click', async () => {
+      try {
+        const { data } = await api('GET', '/local/backup');
+        await shareFile(`kimkime-yedek-${todayISO()}.kimkime`, 'text/plain', data);
+      } catch (err) { toast(err.message); }
+    });
+    $('#pf-restore').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      if (!(await confirmBox('Yedek geri yüklensin mi?', 'Bu telefondaki şimdiki bütün veriler, yedekteki verilerle değiştirilecek.', 'Geri yükle'))) { e.target.value = ''; return; }
+      try {
+        await api('POST', '/local/restore', { data: (await f.text()).trim() });
+        S.me = await fetchMe(); toast('Yedek geri yüklendi ✓'); go('#/');
+      } catch (err) { toast(err.message); }
+      e.target.value = '';
+    });
+    return;
+  }
   $('#pf-pw').addEventListener('submit', async (e) => {
     e.preventDefault();
     try { await api('POST', '/me/password', Object.fromEntries(new FormData(e.target))); e.target.reset(); toast('Şifre güncellendi'); } catch (err) { toast(err.message); }
@@ -909,6 +980,7 @@ function renderKvkk() {
   <header class="topbar"><a class="icon-btn" href="#/" aria-label="Geri">←</a><h1>Aydınlatma Metni</h1></header>
   <div class="card legal">
     <p>Bu metin, 6698 sayılı Kişisel Verilerin Korunması Kanunu (KVKK) kapsamında, Kimkime uygulamasında hangi kişisel verilerinin hangi amaçla işlendiğini açıklar.</p>
+    ${LOCAL ? '<p><b>Telefon uygulaması:</b> Bu sürümde hesap yoktur ve veriler hiçbir sunucuya gönderilmez. Girdiğin her şey yalnızca bu telefonda saklanır. Uygulamayı silersen veriler de silinir; yedeği sadece sen paylaştığında dışarı çıkar.</p>' : ''}
     <h3>İşlenen veriler</h3>
     <p>Adın, e-posta adresin, şifrenin geri döndürülemez özeti, isteğe bağlı olarak eklediğin IBAN'ın, gruplarda girdiğin masraf, ödeme, yorum ve liste kayıtları ile oturum bilgileri.</p>
     <h3>İşleme amacı ve hukuki sebep</h3>
@@ -983,6 +1055,16 @@ document.addEventListener('click', async (e) => {
       case 'saveGroup':
         await api('PATCH', `/groups/${S.g.id}`, { name: $('#gs-name').value, emoji: $('#gs-emoji').value.trim() });
         toast('Kaydedildi'); return renderGroup(S.g.id, 'ayarlar');
+      case 'shareCsv': {
+        const r = await fetch(`/api/groups/${S.g.id}/export.csv`);
+        if (!r.ok) throw new Error('Dosya hazırlanamadı.');
+        return shareFile(`kimkime-${S.g.name.replace(/[^\p{L}\p{N}]+/gu, '-')}.csv`, 'text/csv', await r.text());
+      }
+      case 'deleteGroup':
+        if (await confirmBox('Grup silinsin mi?', `"${S.g.name}" grubunun bütün masrafları, ödemeleri ve listesi kalıcı olarak silinecek.`, 'Grubu sil')) {
+          await api('DELETE', `/groups/${S.g.id}`, {}); toast('Grup silindi'); go('#/');
+        }
+        return;
       case 'leave':
         if (await confirmBox('Gruptan ayrılmak istiyor musun?', 'Bu grubun masraflarını artık göremezsin.', 'Ayrıl')) {
           await api('DELETE', `/groups/${S.g.id}/members/${S.me.id}`, {}); toast('Gruptan ayrıldın'); go('#/');
@@ -993,7 +1075,7 @@ document.addEventListener('click', async (e) => {
   } catch (err) { toast(err.message); }
 });
 
-if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+if (!LOCAL && 'serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }
 route();

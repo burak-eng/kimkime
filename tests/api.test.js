@@ -179,3 +179,32 @@ test('uçtan uca akış', async () => {
   r = await ali('GET', '/api/me');
   assert.equal(r.status, 401);
 });
+
+test('grup silme: yalnızca yönetici, başka kayıtlı üye yokken', async () => {
+  const sahip = client();
+  const arkadas = client();
+  await sahip('POST', '/api/auth/register', { name: 'Sahip', email: 'sahip@ornek.com', password: '12345678', kvkk: true });
+  await arkadas('POST', '/api/auth/register', { name: 'Arkadaş', email: 'ark@ornek.com', password: '12345678', kvkk: true });
+
+  // Sadece misafirli grup: silinebilir, masrafları da gider
+  let r = await sahip('POST', '/api/groups', { name: 'Tatil', type: 'tatil', guests: ['Can'] });
+  const tek = r.data.id;
+  r = await sahip('GET', `/api/groups/${tek}`);
+  const can = r.data.members.find((m) => m.isGuest);
+  r = await sahip('POST', `/api/groups/${tek}/expenses`, { description: 'Otel', amount: 100000, payerId: can.id, splitType: 'equal', split: r.data.members.map((m) => ({ userId: m.id })) });
+  assert.equal(r.status, 201);
+  r = await sahip('DELETE', `/api/groups/${tek}`, {});
+  assert.equal(r.status, 200);
+  r = await sahip('GET', `/api/groups/${tek}`);
+  assert.equal(r.status, 404);
+
+  // Başka kayıtlı üye varsa silinemez; üye olmayan hiç silemez
+  r = await sahip('POST', '/api/groups', { name: 'Ev', type: 'ev' });
+  const ortak = r.data.id;
+  r = await sahip('GET', `/api/groups/${ortak}`);
+  await arkadas('POST', `/api/invite/${r.data.group.inviteCode}/join`, {});
+  r = await arkadas('DELETE', `/api/groups/${ortak}`, {});
+  assert.equal(r.status, 403, 'yönetici olmayan silemez');
+  r = await sahip('DELETE', `/api/groups/${ortak}`, {});
+  assert.equal(r.status, 400, 'başka kayıtlı üye varken silinemez');
+});

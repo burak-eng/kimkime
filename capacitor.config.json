@@ -1,14 +1,8 @@
 {
   "appId": "com.kimkime.app",
   "appName": "Kimkime",
-  "webDir": "app-shell",
-  "server": {
-    "androidScheme": "http",
-    "cleartext": true,
-    "allowNavigation": ["192.168.*.*", "10.*.*.*", "172.*.*.*", "localhost"]
-  },
+  "webDir": "mobile-dist",
   "android": {
-    "appendUserAgent": "KimkimeApp",
-    "allowMixedContent": true
+    "appendUserAgent": "KimkimeApp"
   }
 }

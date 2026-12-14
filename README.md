@@ -2,6 +2,10 @@
 
 Ev arkadaşları, tatil grupları ve yurt odaları için **ortak masraf bölüşme** uygulaması. Türkiye'deki kullanım alışkanlıklarına göre tasarlandı: IBAN tek dokunuşla kopyalanır, borç hatırlatmaları WhatsApp'tan gider, kira ve aidat her ay kendiliğinden eklenir.
 
+İki şekilde çalışır:
+- **Android uygulaması (APK):** İnternet ya da hesap gerekmez. Bütün veriler telefonda saklanır, açar açmaz kullanılır.
+- **Web uygulaması:** Node.js sunucusu üzerinde, hesaplar ve davet linkleriyle çok kullanıcılı.
+
 <p align="center">
   <img src="docs/masraflar.png" width="24%" alt="Masraflar">
   <img src="docs/bakiye.png" width="24%" alt="Bakiyeler">
@@ -40,10 +44,29 @@ Ev arkadaşları, tatil grupları ve yurt odaları için **ortak masraf bölüş
 - Mobil öncelikli, sakin renkler, **koyu tema**
 - Telefona uygulama gibi kurulabilir (PWA)
 
+**Android uygulaması**
+- Sunucusuz çalışır: veritabanı telefonun içinde (SQLite / WebAssembly)
+- İlk açılışta sadece adın sorulur, arkadaşlar isimleriyle gruba eklenir
+- **Yedek al / geri yükle:** yedek dosyası Android paylaş menüsüyle WhatsApp'a ya da Drive'a gönderilir
+- Excel (CSV) dosyasını paylaşma, grubu silme
+
 ## Teknolojiler
-Node.js · Express 5 · SQLite (Node'un yerleşik `node:sqlite` modülü) · kütüphanesiz JavaScript/CSS · PWA
+Node.js · Express 5 · SQLite (Node'un yerleşik `node:sqlite` modülü) · kütüphanesiz JavaScript/CSS · PWA · Capacitor (Android) · sql.js (WebAssembly SQLite) · esbuild
 
 Para tutarları veritabanında **kuruş cinsinden tam sayı** olarak tutulur, bu yüzden kayan nokta hatası olmaz.
+
+## Mimari: tek kod, iki çalışma şekli
+Sunucu ve Android uygulaması **aynı API kodunu** (`lib/app.js`) kullanır, iş mantığı iki kez yazılmadı.
+
+```
+Web:      tarayıcı ──fetch /api──▶ Express (lib/app.js) ──▶ node:sqlite (dosya)
+Android:  WebView  ──fetch /api──▶ mobile/local.js ──▶ lib/app.js ──▶ sql.js (telefon hafızası)
+```
+
+- `mobile/local.js`, uygulamanın `/api` isteklerini telefonun içinde yakalar ve `lib/app.js`'teki rotalara yönlendirir.
+- `mobile/shims/` küçük uyarlayıcılar içerir: Express rotalarını sunucu olmadan çalıştıran bir yönlendirici, `node:sqlite` arayüzünü sql.js ile sağlayan bir katman ve tarayıcıda `node:crypto` karşılıkları.
+- `scripts/build-mobile.js`, esbuild ile bunları tek bir dosyada paketler. Veritabanı her değişiklikten sonra telefonda kaydedilir.
+- Bölüşme, borç sadeleştirme ve IBAN doğrulama kodları `public/shared/core.js` dosyasında, sunucu ve telefon ortak kullanır.
 
 ## Çalıştırma
 Node.js 22.13 veya üstü gerekir.
@@ -56,21 +79,38 @@ npm start        # http://localhost:3200
 
 Windows'ta `BASLAT.bat` dosyasına çift tıklaman yeterli. Aynı Wi-Fi'deki telefondan açmak için sunucunun yazdığı yerel IP adresini kullan.
 
+## Android APK'yı derleme
+Android Studio (JDK ve Android SDK) kurulu olmalı.
+
+```bash
+npm install
+npm run apk      # mobile-dist/ hazırlanır, Capacitor eşitlenir, Gradle APK'yı derler
+```
+APK şurada oluşur: `android/app/build/outputs/apk/debug/app-debug.apk`
+
+Sadece web dosyalarını hazırlamak için: `npm run build:mobile`
+
 ## Testler
 ```bash
 npm test
 ```
-Bölüşme algoritması, borç sadeleştirme, IBAN doğrulama ve uçtan uca API akışı (kayıt, grup, masraf, ödeme, davetle katılma, yetki kontrolleri) test edilir.
+Bölüşme algoritması, borç sadeleştirme, IBAN doğrulama ve uçtan uca API akışı (kayıt, grup, masraf, ödeme, davetle katılma, grup silme, yetki kontrolleri) test edilir.
 
 ## Proje yapısı
 ```
-server.js          sunucuyu başlatır
-lib/app.js         API uç noktaları
-lib/db.js          veritabanı şeması
-lib/split.js       bölüşme algoritması
-lib/balance.js     bakiye + borç sadeleştirme
-lib/util.js        IBAN, şifre, kategori, tarih yardımcıları
-public/            arayüz (index.html, app.js, app.css, PWA dosyaları)
-scripts/demo.js    örnek veri
-tests/             testler
+server.js               sunucuyu başlatır
+lib/app.js              API uç noktaları (sunucu ve telefon ortak)
+lib/db.js               veritabanı şeması
+lib/split.js            bölüşme algoritması
+lib/balance.js          bakiye + borç sadeleştirme
+lib/util.js             şifre, davet kodu yardımcıları
+public/                 arayüz (index.html, app.js, app.css, PWA dosyaları)
+public/shared/core.js   bölüşme, sadeleştirme, IBAN, kategori (ortak çekirdek)
+mobile/local.js         telefonda sunucusuz çalışma katmanı
+mobile/shims/           Express, node:sqlite ve node:crypto için telefon uyarlayıcıları
+android/                Capacitor Android projesi
+scripts/demo.js         örnek veri
+scripts/build-mobile.js telefon paketini hazırlar (esbuild)
+scripts/make-icons.py   uygulama simgelerini üretir
+tests/                  testler
 ```
