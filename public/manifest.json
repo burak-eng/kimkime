@@ -1,0 +1,14 @@
+{
+  "name": "Kimkime – Ortak Masraflar",
+  "short_name": "Kimkime",
+  "description": "Ortak masrafları bölüş, kim kime ne kadar borçlu tek bakışta gör.",
+  "lang": "tr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f3ee",
+  "theme_color": "#5a6fe0",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

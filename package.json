@@ -1,0 +1,19 @@
+{
+  "name": "kimkime",
+  "version": "1.0.0",
+  "description": "Kimkime – ortak masrafları bölüşme uygulaması. Kim kime ne kadar borçlu?",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "demo": "node --disable-warning=ExperimentalWarning scripts/demo.js",
+    "test": "node --disable-warning=ExperimentalWarning --test \"tests/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "express": "^5.2.1"
+  }
+}
