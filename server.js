@@ -7,7 +7,10 @@ const PORT = Number(process.env.PORT) || 3200;
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'data', 'kimkime.db');
 
 const db = openDb(DB_FILE);
-const app = createApp(db, { secureCookies: process.env.SECURE_COOKIES === '1' });
+const app = createApp(db, {
+  secureCookies: process.env.SECURE_COOKIES === '1',
+  trustProxy: process.env.TRUST_PROXY === '1',
+});
 
 app.listen(PORT, () => {
   console.log(`\n  Kimkime çalışıyor:  http://localhost:${PORT}`);

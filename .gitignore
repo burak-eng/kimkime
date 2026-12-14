@@ -6,3 +6,4 @@ data/
 .env
 .vs/
 mobile-dist/
+tools/
