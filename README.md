@@ -2,6 +2,13 @@
 
 Ev arkadaşları, tatil grupları ve yurt odaları için **ortak masraf bölüşme** uygulaması. Türkiye'deki kullanım alışkanlıklarına göre tasarlandı: IBAN tek dokunuşla kopyalanır, borç hatırlatmaları WhatsApp'tan gider, kira ve aidat her ay kendiliğinden eklenir.
 
+<p align="center">
+  <img src="docs/masraflar.png" width="24%" alt="Masraflar">
+  <img src="docs/bakiye.png" width="24%" alt="Bakiyeler">
+  <img src="docs/grafik.png" width="24%" alt="Grafikler">
+  <img src="docs/koyu.png" width="24%" alt="Koyu tema">
+</p>
+
 ## Özellikler
 
 **Masraflar**
