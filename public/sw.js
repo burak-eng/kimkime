@@ -1,6 +1,6 @@
 // Uygulama kabuğunu önbellekte tutar; API istekleri her zaman ağdan gelir.
-const CACHE = 'kimkime-v2';
-const SHELL = ['/', '/index.html', '/app.css', '/app.js', '/icon.svg', '/manifest.json'];
+const CACHE = 'kimkime-v3';
+const SHELL = ['/', '/index.html', '/app.css', '/app.js', '/shared/core.js', '/icon.svg', '/manifest.json'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

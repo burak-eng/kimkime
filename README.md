@@ -26,11 +26,30 @@ Ev arkadaşları, tatil grupları ve yurt odaları için **ortak masraf bölüş
 - **Kalem kalem bölüşme:** "pizzayı ikimiz, kolayı Can" gibi; her kalem seçilen kişiler arasında bölünür
 - **Fiş fotoğrafı:** kameradan çek ya da galeriden seç; otomatik küçültülür
 
+**Bütçe (v1.3)**
+- Grup için **aylık ya da haftalık** toplam bütçe ve **kategori bütçeleri** (market, fatura, ulaşım…)
+- Limit, harcanan, kalan, kullanım yüzdesi ve bu ayın kategori dağılımı
+- Uyarılar: %50 bilgi, %80 uyarı, %100 doldu, aşımda aşım tutarı. Eşikler değiştirilebilir, her uyarı dönemde **bir kez** gelir
+- Her masraf bütçeye bir kez sayılır, **iadeler** düşülür, silinen masraflar sayılmaz
+
+**Şablonlar (v1.3)**
+- "Ev kirası", "Haftalık market" gibi sık masrafları şablon yap: ad, açıklama, kategori, tutar (isteğe bağlı), para birimi, ödeyen, kişiler ve 4 bölüşme türü
+- Oluştur, düzenle, kopyala, sil. **Kullan** masraf ekranını doldurur, **⚡** tek dokunuşla ekler
+
+**Ödeme takvimi (v1.3)**
+- Ay, hafta ve "yaklaşanlar" görünümü: kira, aidat, fatura, taksitler ve planlanan masraflar
+- Durumlar: bekliyor, yaklaşıyor, gecikmiş, ödendi, iptal. Elle hatırlatma ekleme, tek dokunuşla **masrafa çevirme**
+- Tekrarlayan masrafların gelecek tarihleri gösterilir ama bakiyeye eklenmez. Vadesi gelince masraf **tek kez** oluşur
+- Ana sayfada yaklaşan ve gecikmiş ödemeler. Android'de yerel bildirim (vadeden bir gün önce ve vade günü), web'de izin varsa tarayıcı bildirimi
+
 **Hesaplaşma**
 - **Borç sadeleştirme:** bütün borçlar en az sayıda ödemeyle kapatılır (istenirse kapatılabilir)
 - Alacaklının **IBAN'ı** tek dokunuşla kopyalanır (TR IBAN mod-97 doğrulamalı)
 - **WhatsApp ile hatırlatma** ve grup özeti paylaşma
-- Ödeme kaydı ve geri alma
+- Ödeme kaydı ve geri alma. Geri alınan ödeme silinmez, "geri alındı" olarak geçmişte kalır
+- **Kısmi ödeme (v1.3):** borç detayında toplam, ödenen ve kalan borç; kalan borçtan fazla ödeme engellenir
+- **Taksitli borç kapatma (v1.3):** borcu aylık ya da haftalık taksitlere böl. Plan yeni borç oluşturmaz. Kısmen ödenen taksitin kalanı ve ödeme tarihi görünür, son taksit ödenince plan kapanır
+- **İade:** para geri geldiğinde (ürün iadesi, depozito) masraf "iade" olarak girilir, borçlardan ve bütçeden düşülür
 
 **Arkadaşlar ve bildirimler**
 - **Arkadaşlar sekmesi:** bütün gruplarda kişi kişi kim kime ne kadar borçlu
@@ -109,6 +128,15 @@ Sadece web dosyalarını hazırlamak için: `npm run build:mobile`
 npm test
 ```
 Bölüşme algoritması, borç sadeleştirme, IBAN doğrulama ve uçtan uca API akışı (kayıt, grup, masraf, ödeme, davetle katılma, grup silme, yetki kontrolleri) test edilir.
+
+v1.3 senaryoları (bütçe, kısmi ödeme, taksit, şablon, takvim) **iki kez** çalışır:
+- `tests/features.web.test.js`: Express sunucusu + `node:sqlite`
+- `tests/features.mobile.test.js`: Android'deki sunucusuz katman (Express taklidi + sql.js)
+
+`tests/v13.test.js` çekirdek hesapları ve veritabanı geçişini test eder: v1.2 veritabanı (`tests/fixtures/v1.2-schema.sql`) hem dosyada hem sql.js yedeğinde veri kaybetmeden yükseltilir ve geçiş iki kez çalıştırılabilir.
+
+## Veritabanı sürümleri
+`PRAGMA user_version`: 1 = v1.0, 2 = v1.2, **3 = v1.3**. Geçiş `lib/db.js` içinde her açılışta güvenle çalışır: yalnızca eksik tablo, sütun ve indeksler eklenir. v1.3 tabloları: `budgets`, `budget_alerts`, `debt_plans`, `installments`, `templates`, `reminders`. Yeni sütunlar: `expenses.is_refund`, `expenses.template_id`, `payments.canceled_at`, `payments.canceled_by`, `payments.plan_id`.
 
 ## Proje yapısı
 ```

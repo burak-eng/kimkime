@@ -36,7 +36,14 @@ const GTYPE = { ev: 'Ev', tatil: 'Tatil', yurt: 'Yurt', cift: 'Çift', is: 'İş
 const SPLIT_LABEL = { equal: 'Eşit', exact: 'Tutar', percent: 'Yüzde', shares: 'Pay', items: 'Kalem' };
 const TABS = [['masraflar', 'Masraflar'], ['bakiye', 'Bakiyeler'], ['liste', 'Liste'], ['grafik', 'Grafikler'], ['akis', 'Akış'], ['ayarlar', 'Ayarlar']];
 
-const S = { me: null, meta: null, g: null, members: [], debts: [], byId: new Map(), unread: 0, ver: null, dash: null, after: null };
+// v1.3: takvim durumları, etkinlik türleri, bütçe seviyeleri
+const STATUS = { bekliyor: 'Bekliyor', yaklasiyor: 'Yaklaşıyor', gecikmis: 'Gecikmiş', odendi: 'Ödendi', iptal: 'İptal edildi' };
+const KIND_ICON = { recurring: '🔁', expense: '🧾', installment: '🗓️', reminder: '📅' };
+const LEVEL_LABEL = { ok: '', info: 'yarıyı geçti', warn: 'dikkat', full: 'limit doldu', over: 'aşıldı' };
+const Core = window.KKCore;
+const statusChip = (st) => `<span class="st st-${st}">${STATUS[st] || st}</span>`;
+
+const S = { me: null, meta: null, g: null, members: [], debts: [], byId: new Map(), unread: 0, ver: null, dash: null, after: null, cal: { view: 'ay', cursor: null, day: null }, events: new Map() };
 const LOCAL = !!window.KK_LOCAL; // Telefon uygulaması: veriler cihazda, giriş/davet yok
 
 /* ---------------- Biçimlendirme ---------------- */
@@ -349,6 +356,7 @@ async function renderDashboard() {
     <a href="#/arkadaslar"><span class="qi b">👥</span>Arkadaşlar</a>
     ${LOCAL ? '<a href="#/profil"><span class="qi c">💾</span>Yedekle</a>' : '<a href="#/bildirimler"><span class="qi c">🔔</span>Bildirimler<span class="badge-dot" data-bell></span></a>'}
   </div>
+  <div id="dash-upcoming"></div>
   <div class="section-title"><span>Gruplarım</span><button class="btn ghost sm" data-act="newGroup">＋ Yeni grup</button></div>
   ${d.groups.length ? `<div class="list">${d.groups.map((g) => `
     <a class="item" href="#/g/${g.id}">
@@ -369,6 +377,7 @@ async function renderDashboard() {
   <p class="footer-note">Kimkime · kim kime ne kadar borçlu?</p>`;
   if (!root.classList.contains('no-anim')) $$('[data-count]').forEach((el) => countUp(el, 'TRY'));
   updateBell();
+  loadUpcoming();
   if (!localStorage.getItem('kk_onb')) setTimeout(openOnboarding, 450);
 }
 
@@ -439,13 +448,22 @@ async function renderGroup(id, tab) {
     </div>
     ${myBal !== 0 ? `<button class="btn ${myBal < 0 ? '' : 'ghost'} sm" data-act="settleMine">${myBal < 0 ? 'Öde' : 'Hesaplaş'}</button>` : ''}
   </div>
+  <div class="tools">
+    <a class="tool ${tab === 'butce' ? 'on' : ''}" href="#/g/${g.id}/butce">📊 Bütçe</a>
+    <a class="tool ${tab === 'takvim' ? 'on' : ''}" href="#/g/${g.id}/takvim">📅 Takvim</a>
+    <a class="tool ${tab === 'sablonlar' ? 'on' : ''}" href="#/g/${g.id}/sablonlar">⭐ Şablonlar</a>
+  </div>
+  ${g.budgetAlerts?.length && tab !== 'butce' ? `<a class="alert-bar lv-${g.budgetAlerts.some((b) => b.level === 'over' || b.level === 'full') ? 'over' : 'warn'}" href="#/g/${g.id}/butce">${g.budgetAlerts.map((b) => `${b.level === 'over' ? '🚨' : b.level === 'full' ? '🛑' : '⚠️'} ${esc(budgetName(b))}: ${b.level === 'over' ? `${money(b.over)} aşıldı` : `%${b.percent}`}`).join(' · ')}<span>›</span></a>` : ''}
   <nav class="tabs" role="tablist">${TABS.map(([k, l]) => `<button class="tab ${k === tab ? 'on' : ''}" role="tab" data-tab="${k}">${l}</button>`).join('')}</nav>
   <section id="tabBody"><div class="sk"></div><div class="sk"></div><div class="sk"></div></section>
   <button class="fab" data-act="addExpense">＋ Masraf ekle</button>`;
   if (!root.classList.contains('no-anim')) $$('[data-count]').forEach((el) => countUp(el, g.currency));
   S.ver = g.version;
   const body = $('#tabBody');
-  const fn = { masraflar: tabExpenses, bakiye: tabBalances, liste: tabShopping, grafik: tabStats, akis: tabActivity, ayarlar: tabSettings }[tab] || tabExpenses;
+  const fn = {
+    masraflar: tabExpenses, bakiye: tabBalances, liste: tabShopping, grafik: tabStats, akis: tabActivity, ayarlar: tabSettings,
+    butce: tabBudget, takvim: tabCalendar, sablonlar: tabTemplates,
+  }[tab] || tabExpenses;
   await fn(body);
   if (S.after) { const f = S.after; S.after = null; f(); }
 }
@@ -478,6 +496,10 @@ async function tabExpenses(body, q = '', cat = '') {
 
 function myEffect(e) {
   const mine = e.shares.find((s) => s.userId === S.me.id)?.amount || 0;
+  if (e.refund) {
+    if (e.payerId === S.me.id) { const back = e.amount - mine; return back > 0 ? `<small class="neg">dağıtacağın ${money(back)}</small>` : '<small class="muted">kendi iaden</small>'; }
+    return mine > 0 ? `<small class="pos">payın −${money(mine)}</small>` : '<small class="muted">payın yok</small>';
+  }
   if (e.payerId === S.me.id) {
     const lent = e.amount - mine;
     return lent > 0 ? `<small class="pos">alacağın ${money(lent)}</small>` : '<small class="muted">kendi payın</small>';
@@ -486,16 +508,22 @@ function myEffect(e) {
 }
 function expenseRow(e) {
   const c = CAT[e.category] || CAT.diger;
-  return `<button class="item" data-act="openExpense" data-id="${e.id}">
-    <div class="badge-ico" style="background:${c.c}22">${c.i}</div>
-    <div class="main"><div class="title">${esc(e.description)}${e.recurringId ? ' <span title="Her ay tekrarlanıyor">🔁</span>' : ''}${e.hasReceipt ? ' <span title="Fiş var">📎</span>' : ''}</div>
-      <div class="sub">${nameOf(e.payerId)} ödedi · ${fmtDate(e.date)}${e.origCurrency ? ` · ${money(e.origAmount, e.origCurrency)}` : ''}${e.comments ? ` · 💬 ${e.comments}` : ''}</div></div>
-    <div class="right"><span class="amt">${money(e.amount)}</span>${myEffect(e)}</div></button>`;
+  return `<button class="item${e.refund ? ' refund' : ''}" data-act="openExpense" data-id="${e.id}">
+    <div class="badge-ico" style="background:${c.c}22">${e.refund ? '↩️' : c.i}</div>
+    <div class="main"><div class="title">${esc(e.description)}${e.recurringId ? ' <span title="Her ay tekrarlanıyor">🔁</span>' : ''}${e.templateId ? ' <span title="Şablondan">⭐</span>' : ''}${e.hasReceipt ? ' <span title="Fiş var">📎</span>' : ''}</div>
+      <div class="sub">${e.refund ? `İade · ${nameOf(e.payerId)} aldı` : `${nameOf(e.payerId)} ödedi`} · ${fmtDate(e.date)}${e.origCurrency ? ` · ${money(e.origAmount, e.origCurrency)}` : ''}${e.comments ? ` · 💬 ${e.comments}` : ''}</div></div>
+    <div class="right"><span class="amt">${e.refund ? '−' : ''}${money(e.amount)}</span>${myEffect(e)}</div></button>`;
 }
 function paymentRow(p) {
+  // Geri alınan ödeme silinmez: üstü çizili, bakiyeye girmez
+  if (p.canceled) {
+    return `<div class="item canceled"><div class="badge-ico">↩️</div>
+      <div class="main"><div class="title">${esc(nameOf(p.fromId))} → ${esc(nameOf(p.toId))}</div><div class="sub">Geri alındı · ${fmtDate(p.date)}${p.note ? ` · ${esc(p.note)}` : ''}</div></div>
+      <div class="right"><span class="amt">${money(p.amount)}</span></div></div>`;
+  }
   return `<button class="item" data-act="openPayment" data-id="${p.id}" data-from="${p.fromId}" data-to="${p.toId}" data-amount="${p.amount}">
     <div class="badge-ico" style="background:var(--pos-soft)">💸</div>
-    <div class="main"><div class="title" style="font-weight:560">${esc(nameOf(p.fromId))} → ${esc(nameOf(p.toId))}</div><div class="sub">Ödeme · ${fmtDate(p.date)}${p.note ? ` · ${esc(p.note)}` : ''}</div></div>
+    <div class="main"><div class="title" style="font-weight:560">${esc(nameOf(p.fromId))} → ${esc(nameOf(p.toId))}</div><div class="sub">${p.planId ? 'Taksit ödemesi' : 'Ödeme'} · ${fmtDate(p.date)}${p.note ? ` · ${esc(p.note)}` : ''}</div></div>
     <div class="right"><span class="amt pos">${money(p.amount)}</span></div></button>`;
 }
 
@@ -514,6 +542,7 @@ async function tabBalances(body) {
         <div class="actions">
           ${iAmDebtor && iban(d.toId) ? `<button class="btn plain sm" data-act="copyIban" data-uid="${d.toId}">🏦 IBAN kopyala</button>` : ''}
           ${iAmCreditor ? `<button class="btn wa sm" data-act="remind" data-i="${i}">💬 Hatırlat</button>` : ''}
+          <button class="btn plain sm" data-act="debtDetail" data-i="${i}">🧾 Detay</button>
           <button class="btn ${iAmDebtor ? '' : 'ghost'} sm" data-act="settleDebt" data-i="${i}">✓ Ödendi</button>
         </div></div>`;
     }).join('')}</div>
@@ -663,14 +692,17 @@ async function tabSettings(body) {
 }
 
 /* ---------------- Masraf ekle / düzenle ---------------- */
-function openExpenseSheet({ expense = null, prefill = {} } = {}) {
+// template: düzenlenen şablon; templateMode: yeni şablon. prefill: şablondan/takvimden/listeden gelen ön doldurma.
+function openExpenseSheet({ expense = null, prefill = {}, template = null, templateMode = false } = {}) {
   const ms = S.members;
   const cur = S.g.currency;
+  const tmode = templateMode || !!template;
+  if (template) prefill = { ...templateToPrefill(template), ...prefill };
   const allIds = () => new Set(ms.map((m) => m.id));
   const st = {
     amount: expense ? expense.amount : prefill.amount || null,
-    cur: expense?.origCurrency || cur,
-    orig: expense?.origAmount || null,
+    cur: expense?.origCurrency || prefill.cur || cur,
+    orig: expense?.origAmount || prefill.orig || null,
     rate: expense?.origAmount ? expense.amount / expense.origAmount : 1,
     items: expense?.items ? expense.items.map((it) => ({ name: it.name, amt: kurusToInput(it.amount), on: new Set(it.userIds) })) : [],
     receipt: expense?.receipt || null,
@@ -678,21 +710,24 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
     desc: expense?.description || prefill.description || '',
     cat: expense?.category || prefill.category || null,
     catManual: !!(expense || prefill.category),
-    payer: expense?.payerId || S.me.id,
-    date: expense?.date || todayISO(),
-    type: expense?.items ? 'items' : expense?.splitType || 'equal',
-    note: expense?.note || '',
+    payer: expense?.payerId || (S.byId.has(prefill.payer) ? prefill.payer : S.me.id),
+    date: expense?.date || prefill.date || todayISO(),
+    type: expense?.items ? 'items' : expense?.splitType || prefill.type || 'equal',
+    note: expense?.note || prefill.note || '',
+    refund: !!(expense?.refund || prefill.refund),
     repeat: false,
-    on: new Set(expense ? expense.split.map((s) => s.userId) : ms.map((m) => m.id)),
+    on: new Set(expense ? expense.split.map((s) => s.userId) : (prefill.on || ms.map((m) => m.id)).filter((id) => S.byId.has(id))),
     vals: new Map(expense && expense.splitType !== 'equal'
       ? expense.split.map((s) => [s.userId, expense.splitType === 'exact' ? kurusToInput(expense.origAmount ? Math.round((s.value * expense.origAmount) / expense.amount) : s.value) : String(s.value).replace('.', ',')])
-      : []),
+      : prefill.vals || []),
   };
   const curs = [cur, ...(S.meta.currencies || []).filter((c) => c !== cur)];
   const el = sheet(`
-    <div class="sheet-head"><h3>${expense ? 'Masrafı düzenle' : 'Yeni masraf'}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+    <div class="sheet-head"><h3>${tmode ? (template ? 'Şablonu düzenle' : 'Yeni şablon') : expense ? 'Masrafı düzenle' : prefill.reminderId ? 'Masrafa çevir' : 'Yeni masraf'}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+    ${!expense && !tmode ? '<div id="ex-tpls"></div>' : ''}
+    ${tmode ? `<div class="field"><label for="tp-name">Şablon adı</label><input class="input" id="tp-name" maxlength="40" value="${esc(template?.name || prefill.name || '')}" placeholder="Örn. Ev kirası, Haftalık market"></div>` : ''}
     <div class="card" style="padding:10px 16px 12px">
-      <div class="amount-box"><input id="ex-amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${st.amount ? kurusToInput(st.orig || st.amount) : ''}" aria-label="Tutar">
+      <div class="amount-box"><input id="ex-amount" inputmode="decimal" autocomplete="off" placeholder="${tmode ? 'Tutar (isteğe bağlı)' : '0'}" value="${st.orig || st.amount ? kurusToInput(st.orig || st.amount) : ''}" aria-label="Tutar">
         <select class="cur-select" id="ex-cur" aria-label="Para birimi">${curs.map((c) => `<option value="${c}" ${c === st.cur ? 'selected' : ''}>${curSymbol(c)} ${c}</option>`).join('')}</select></div>
       <div class="fx-row" id="ex-fx" ${st.cur === cur ? 'hidden' : ''}>1 <b id="ex-fx-from">${st.cur}</b> = <input class="input" id="ex-rate" inputmode="decimal" value="${String(Math.round(st.rate * 10000) / 10000).replace('.', ',')}" aria-label="Kur"> ${curSymbol(cur)} <span id="ex-fx-note"></span></div>
       <div class="amount-eval" id="ex-eval">İpucu: “450+120” ya da “1.200/3” yazabilirsin</div>
@@ -700,14 +735,18 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
     </div>
     <div class="field"><label>Kategori</label><div class="chips scroll" id="ex-cats">${Object.entries(CAT).map(([k, c]) => `<button type="button" class="pick" data-cat="${k}">${c.i} ${c.l}</button>`).join('')}</div></div>
     <div class="field"><label>Kim ödedi?</label><div class="chips scroll" id="ex-payer">${ms.map((m) => `<button type="button" class="pick" data-payer="${m.id}">${esc(m.avatar)} ${esc(m.id === S.me.id ? 'Ben' : m.name)}</button>`).join('')}</div></div>
-    <div class="field"><label>Nasıl bölünsün?</label><div class="seg" id="ex-type">${Object.entries(SPLIT_LABEL).map(([k, l]) => `<button type="button" data-type="${k}">${l}</button>`).join('')}</div></div>
+    <div class="field"><label>Nasıl bölünsün?</label><div class="seg" id="ex-type">${Object.entries(SPLIT_LABEL).filter(([k]) => !tmode || k !== 'items').map(([k, l]) => `<button type="button" data-type="${k}">${l}</button>`).join('')}</div></div>
     <div class="card flat" style="padding:4px 14px" id="ex-split"></div>
     <div id="ex-status"></div>
+    ${tmode ? '<p class="hint">Tutarı boş bırakırsan şablonu her kullanışında tutar sorulur. Kişiler ve bölüşme ayarı aynen kalır.</p>' : `
     <div class="field" style="margin-top:14px"><label for="ex-date">Tarih</label><input class="input" type="date" id="ex-date" value="${st.date}" max="${todayISO()}"></div>
     <div class="field"><label>Fiş fotoğrafı <span class="muted" style="font-weight:400">(isteğe bağlı)</span></label><div id="ex-receipt"></div></div>
     <div class="field"><label for="ex-note">Not <span class="muted" style="font-weight:400">(isteğe bağlı)</span></label><textarea class="input" id="ex-note" maxlength="500" placeholder="Fiş numarası, açıklama…">${esc(st.note)}</textarea></div>
-    ${expense ? '' : `<label class="toggle card flat" style="padding:12px 14px"><span><b style="font-size:14px">🔁 Her ay tekrarla</b><div class="hint" style="margin:0">Kira, aidat, internet gibi. Her ay aynı gün kendiliğinden eklenir.</div></span><span class="switch"><input type="checkbox" id="ex-repeat"><span></span></span></label>`}
-    <button class="btn block" data-x="save" style="margin-top:8px">${expense ? 'Değişiklikleri kaydet' : 'Masrafı ekle'}</button>
+    <label class="toggle card flat" style="padding:12px 14px"><span><b style="font-size:14px">↩️ Bu bir iade</b><div class="hint" style="margin:0">Para geri geldi (ürün iadesi, depozito). Harcamadan ve borçlardan düşülür.</div></span><span class="switch"><input type="checkbox" id="ex-refund" ${st.refund ? 'checked' : ''}><span></span></span></label>
+    ${expense || prefill.reminderId ? '' : `<label class="toggle card flat" style="padding:12px 14px"><span><b style="font-size:14px">🔁 Her ay tekrarla</b><div class="hint" style="margin:0">Kira, aidat, internet gibi. Her ay aynı gün kendiliğinden eklenir.</div></span><span class="switch"><input type="checkbox" id="ex-repeat"><span></span></span></label>`}`}
+    <button class="btn block" data-x="save" style="margin-top:8px">${tmode ? 'Şablonu kaydet' : expense ? 'Değişiklikleri kaydet' : 'Masrafı ekle'}</button>
+    ${!expense && !tmode ? `<button type="button" class="btn plain block sm" data-x="asTpl" style="margin-top:8px">⭐ Şablon olarak da kaydet</button>
+    <div class="shop-add" id="ex-tplrow" hidden style="margin-top:8px"><input class="input" id="ex-tplname" maxlength="40" placeholder="Şablon adı (ör. Ev kirası)"><button type="button" class="btn ghost" data-x="saveTpl">Kaydet</button></div>` : ''}
     <p class="err" id="ex-err"></p>`);
 
   const drawPicks = () => {
@@ -747,7 +786,7 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
     const conv = st.cur !== cur && st.amount ? ` → ${money(st.amount, cur)}` : '';
     $('#ex-eval', el).textContent = st.type === 'items'
       ? (st.amount ? `Kalemlerin toplamı ${money(st.orig || st.amount, st.cur)}${conv}` : 'Tutar kalemlerden hesaplanır')
-      : st.amount ? `${isExpr ? '= ' : ''}${money(st.orig || st.amount, st.cur)}${conv}` : raw ? 'Tutar anlaşılamadı' : 'İpucu: “450+120” ya da “1.200/3” yazabilirsin';
+      : st.amount ? `${isExpr ? '= ' : ''}${money(st.orig || st.amount, st.cur)}${conv}` : raw ? 'Tutar anlaşılamadı' : tmode ? 'Boş bırakırsan her kullanımda sorulur' : 'İpucu: “450+120” ya da “1.200/3” yazabilirsin';
     drawCalc();
   };
   const drawItems = () => {
@@ -807,6 +846,7 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
   };
 
   const drawReceipt = () => {
+    if (!$('#ex-receipt', el)) return;
     $('#ex-receipt', el).innerHTML = st.receipt
       ? `<div class="receipt-thumb"><img src="${st.receipt}" alt="Fiş"><button type="button" data-x="rmReceipt" aria-label="Fişi kaldır">✕</button></div>`
       : `<div class="btn-row"><label class="btn plain" style="cursor:pointer">📷 Fotoğraf çek<input type="file" class="ex-file" accept="image/*" capture="environment" hidden></label>
@@ -822,6 +862,18 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
   drawSplit();
   drawReceipt();
   recompute();
+  $('#ex-refund', el)?.addEventListener('change', (e) => { st.refund = e.target.checked; });
+  // Şablondan gelen dövizli tutar: güncel kuru getir
+  if (!expense && st.cur !== cur) setTimeout(() => $('#ex-cur', el)?.dispatchEvent(new Event('change')), 0);
+  // Yeni masrafta kayıtlı şablonlar tek dokunuşla doldurur
+  if (!expense && !tmode) {
+    api('GET', `/groups/${S.g.id}/templates`).then((d) => {
+      const box = $('#ex-tpls', el);
+      if (!box || !d.templates.length) return;
+      S.templates = d.templates;
+      box.innerHTML = `<div class="chips scroll" style="margin-bottom:10px">${d.templates.map((t, i) => `<button type="button" class="pick" data-tpl="${i}">⭐ ${esc(t.name)}${t.amount ? ` · ${esc(money(t.amount, t.currency || cur))}` : ''}</button>`).join('')}</div>`;
+    }).catch(() => {});
+  }
 
   $('#ex-amount', el).addEventListener('input', recompute);
   $('#ex-cur', el).addEventListener('change', async (e) => {
@@ -859,9 +911,35 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
     if (e.target.checked) st.on.add(Number(id)); else st.on.delete(Number(id));
     drawSplit();
   });
+  // Şablonu kaydet: yeni şablon, düzenleme ya da masraf ekranından "şablon olarak da kaydet"
+  async function saveTemplate(btn) {
+    const err = $('#ex-err', el);
+    const name = (tmode ? $('#tp-name', el).value : $('#ex-tplname', el).value).trim();
+    if (!name) { err.textContent = 'Şablona bir ad ver.'; return; }
+    if (st.type === 'items') { err.textContent = 'Kalem kalem masraflar şablon olarak kaydedilemez.'; return; }
+    const ent = entries();
+    if (!ent.length) { err.textContent = 'En az bir kişi seç.'; return; }
+    const body = {
+      name, description: st.desc.trim() || name, category: st.cat || guessCat(st.desc || name),
+      amount: (st.cur !== cur ? st.orig : st.amount) || null, currency: st.cur, payerId: st.payer,
+      splitType: st.type, split: st.type === 'equal' ? ent.map((x) => ({ userId: x.userId })) : ent,
+    };
+    btn.disabled = true;
+    try {
+      if (template) await api('PUT', `/templates/${template.id}`, body);
+      else await api('POST', `/groups/${S.g.id}/templates`, body);
+      err.textContent = '';
+      toast(template ? 'Şablon güncellendi ⭐' : `"${name}" şablonu kaydedildi ⭐`);
+      if (tmode) { closeSheet(); renderGroup(S.g.id, 'sablonlar'); } else { $('#ex-tplrow', el).hidden = true; btn.disabled = false; }
+    } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
+  }
+
   el.addEventListener('click', async (e) => {
-    const t = e.target.closest('[data-cat],[data-payer],[data-type],[data-x],[data-iuser],[data-irm]');
+    const t = e.target.closest('[data-cat],[data-payer],[data-type],[data-x],[data-iuser],[data-irm],[data-tpl]');
     if (!t) return;
+    if (t.dataset.tpl) return openExpenseSheet({ prefill: { ...templateToPrefill(S.templates[Number(t.dataset.tpl)]), fromShopping: prefill.fromShopping, reminderId: prefill.reminderId } });
+    if (t.dataset.x === 'asTpl') { const row = $('#ex-tplrow', el); row.hidden = !row.hidden; if (!row.hidden) { $('#ex-tplname', el).value = st.desc.trim().slice(0, 40); $('#ex-tplname', el).focus(); } return; }
+    if (t.dataset.x === 'saveTpl' || (tmode && t.dataset.x === 'save')) return saveTemplate(t);
     if (t.dataset.iuser) {
       const [i, id] = t.dataset.iuser.split(':').map(Number);
       const on = st.items[i].on;
@@ -918,6 +996,9 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
         ...(st.receiptChanged ? { receipt: st.receipt } : {}),
         date: $('#ex-date', el).value || todayISO(), note: $('#ex-note', el).value.trim() || null,
         repeatMonthly: !!$('#ex-repeat', el)?.checked, fromShopping: prefill.fromShopping || [],
+        refund: st.refund,
+        ...(prefill.reminderId ? { reminderId: prefill.reminderId } : {}),
+        ...(prefill.templateId ? { templateId: prefill.templateId } : {}),
       };
       if (st.type === 'exact' && st.cur !== cur && payload.split.length) {
         // Kur yuvarlaması: kişi tutarlarının toplamı çevrilmiş tutara eşit olsun
@@ -930,8 +1011,8 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
         else await api('POST', `/groups/${S.g.id}/expenses`, payload);
         closeSheet();
         navigator.vibrate?.(18);
-        toast(expense ? 'Masraf güncellendi' : `${money(st.amount, cur)} eklendi ✓`);
-        renderGroup(S.g.id, prefill.fromShopping ? 'masraflar' : currentTab());
+        toast(expense ? 'Masraf güncellendi' : `${st.refund ? 'İade ' : ''}${money(st.amount, cur)} eklendi ✓`);
+        renderGroup(S.g.id, prefill.reminderId ? 'takvim' : prefill.fromShopping ? 'masraflar' : currentTab());
       } catch (ex) { err.textContent = ex.message; t.disabled = false; }
     }
   });
@@ -946,10 +1027,10 @@ async function openExpenseDetail(id) {
     <div class="sheet-head"><div class="badge-ico" style="background:${c.c}22">${c.i}</div><h3>${esc(e.description)}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
     <div class="card" style="text-align:center"><div class="pop" style="font-size:34px;font-weight:800;letter-spacing:-.6px">${money(e.amount)}</div>
       ${e.origCurrency ? `<div style="font-weight:650;color:var(--ink-2)">${money(e.origAmount, e.origCurrency)} · 1 ${e.origCurrency} = ${(e.amount / e.origAmount).toLocaleString('tr-TR', { maximumFractionDigits: 4 })} ${curSymbol(S.g.currency)}</div>` : ''}
-      <div class="muted">${esc(nameOf(e.payerId))} ödedi · ${fmtDate(e.date)} · ${c.l}${e.recurringId ? ' · 🔁 her ay' : ''}</div></div>
+      <div class="muted">${e.refund ? `↩️ İade · ${esc(nameOf(e.payerId))} aldı` : `${esc(nameOf(e.payerId))} ödedi`} · ${fmtDate(e.date)} · ${c.l}${e.recurringId ? ' · 🔁 her ay' : ''}${e.templateId ? ' · ⭐ şablondan' : ''}</div></div>
     ${e.receipt ? `<div class="card"><h2>Fiş</h2><img class="receipt-img" src="${e.receipt}" alt="Fiş fotoğrafı" data-x="zoom"></div>` : ''}
     ${e.items ? `<div class="card"><h2>Kalemler</h2>${e.items.map((it) => `<div class="kv"><span>${esc(it.name || 'Kalem')} <span class="av-stack" style="display:inline-flex;vertical-align:middle;margin-left:6px">${it.userIds.map((id) => av(S.byId.get(id), 'sm')).join('')}</span></span><b>${money(it.amount)}</b></div>`).join('')}</div>` : ''}
-    <div class="card"><h2>Paylar · ${e.items ? 'Kalem kalem' : SPLIT_LABEL[e.splitType]}</h2>
+    <div class="card"><h2>${e.refund ? 'İadeden düşen paylar' : 'Paylar'} · ${e.items ? 'Kalem kalem' : SPLIT_LABEL[e.splitType]}</h2>
       ${e.shares.map((s) => { const m = S.byId.get(s.userId); return `<div class="kv"><span>${av(m, 'sm')} ${esc(m ? (m.id === S.me.id ? `${m.name} (sen)` : m.name) : 'Eski üye')}</span><b>${money(s.amount)}</b></div>`; }).join('')}
     </div>
     ${e.note ? `<div class="card"><h2>Not</h2><div style="white-space:pre-wrap">${esc(e.note)}</div></div>` : ''}
@@ -980,15 +1061,16 @@ async function openExpenseDetail(id) {
 }
 
 /* ---------------- Ödeme (hesaplaşma) ---------------- */
-function openSettle({ fromId = S.me.id, toId = null, amount = null } = {}) {
+function openSettle({ fromId = S.me.id, toId = null, amount = null, debtCheck = false, planId = null, onDone = null } = {}) {
   const others = S.members;
   toId = toId || others.find((m) => m.id !== fromId)?.id;
   if (!toId) return toast('Önce gruba birini ekle.');
   const st = { fromId, toId, amount };
   const el = sheet(`
-    <div class="sheet-head"><h3>Ödeme kaydet</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
-    <div class="field"><label>Ödeyen</label><div class="chips scroll" id="st-from">${others.map((m) => `<button type="button" class="pick" data-from="${m.id}">${esc(m.avatar)} ${esc(m.id === S.me.id ? 'Ben' : m.name)}</button>`).join('')}</div></div>
-    <div class="field"><label>Alan</label><div class="chips scroll" id="st-to">${others.map((m) => `<button type="button" class="pick" data-to="${m.id}">${esc(m.avatar)} ${esc(m.id === S.me.id ? 'Ben' : m.name)}</button>`).join('')}</div></div>
+    <div class="sheet-head"><h3>${planId ? 'Taksit ödemesi' : debtCheck ? 'Kısmi ya da tam ödeme' : 'Ödeme kaydet'}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+    ${debtCheck && amount ? `<p class="hint" style="margin-top:0">Kalan borç ${money(amount)}. Borcun bir kısmını ödeyebilirsin; kalan tutar otomatik hesaplanır.</p>` : ''}
+    <div class="field"${debtCheck || planId ? ' hidden' : ''}><label>Ödeyen</label><div class="chips scroll" id="st-from">${others.map((m) => `<button type="button" class="pick" data-from="${m.id}">${esc(m.avatar)} ${esc(m.id === S.me.id ? 'Ben' : m.name)}</button>`).join('')}</div></div>
+    <div class="field"${debtCheck || planId ? ' hidden' : ''}><label>Alan</label><div class="chips scroll" id="st-to">${others.map((m) => `<button type="button" class="pick" data-to="${m.id}">${esc(m.avatar)} ${esc(m.id === S.me.id ? 'Ben' : m.name)}</button>`).join('')}</div></div>
     <div class="card" style="padding:10px 16px"><div class="amount-box"><input id="st-amount" inputmode="decimal" placeholder="0" value="${amount ? kurusToInput(amount) : ''}" aria-label="Tutar"><span class="cur">${curSymbol(S.g.currency)}</span></div></div>
     <div id="st-iban"></div>
     <div class="field"><label for="st-note">Not <span class="muted" style="font-weight:400">(isteğe bağlı)</span></label><input class="input" id="st-note" maxlength="200" placeholder="Örn. havale, elden nakit"></div>
@@ -1014,10 +1096,11 @@ function openSettle({ fromId = S.me.id, toId = null, amount = null } = {}) {
       const amt = parseAmount($('#st-amount', el).value);
       if (!amt || amt <= 0) { $('#st-err', el).textContent = 'Geçerli bir tutar yaz.'; return; }
       try {
-        await api('POST', `/groups/${S.g.id}/payments`, { fromId: st.fromId, toId: st.toId, amount: amt, note: $('#st-note', el).value.trim() || null });
+        await api('POST', `/groups/${S.g.id}/payments`, { fromId: st.fromId, toId: st.toId, amount: amt, note: $('#st-note', el).value.trim() || null, debtCheck, planId });
         closeSheet();
-        toast('Ödeme kaydedildi 💸');
+        toast(debtCheck && amount && amt < amount ? `Kısmi ödeme kaydedildi · kalan ${money(amount - amt)}` : 'Ödeme kaydedildi 💸');
         navigator.vibrate?.([15, 40, 15]);
+        if (onDone) return onDone();
         await renderGroup(S.g.id, currentTab() === 'masraflar' ? 'masraflar' : 'bakiye');
         if (!S.debts.length) { confetti(); toast('Herkes ödeşti! 🎉'); }
       } catch (err) { $('#st-err', el).textContent = err.message; }
@@ -1094,7 +1177,7 @@ function renderProfile() {
     <div class="hint">Hesabını silmek için bütün gruplarda borç ve alacağının kapanmış olması gerekir. Silince adın ve e-postan kalıcı olarak kaldırılır.</div>
   </div>
   <button class="btn plain block" id="pf-logout">Çıkış yap</button>`}
-  <p class="footer-note">Kimkime v1.2${LOCAL ? ' · Android' : ''}</p>`;
+  <p class="footer-note">Kimkime v1.3${LOCAL ? ' · Android' : ''}</p>`;
   const drawAv = () => { $('#pf-av').innerHTML = av({ ...me, ...st }, 'lg'); };
   $('#pf-avatars').addEventListener('click', (e) => { const b = e.target.closest('[data-av]'); if (!b) return; st.avatar = b.dataset.av; $$('#pf-avatars button').forEach((x) => x.classList.toggle('on', x === b)); drawAv(); });
   $('#pf-colors').addEventListener('click', (e) => { const b = e.target.closest('[data-color]'); if (!b) return; st.color = b.dataset.color; $$('#pf-colors button').forEach((x) => x.classList.toggle('on', x === b)); drawAv(); });
@@ -1375,6 +1458,483 @@ if (!LOCAL) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 }
 
+/* =========================================================
+   v1.3: Bütçe · Borç detayı ve taksit · Şablonlar · Ödeme takvimi
+   ========================================================= */
+const catInfo = (c) => (c === '*' ? { i: '💰', l: 'Toplam', c: '#5a6fe0' } : CAT[c] || CAT.diger);
+const budgetName = (b) => `${b.category === '*' ? 'Toplam' : catInfo(b.category).l} ${b.period === 'week' ? 'haftalık' : 'aylık'} bütçe`;
+
+// Şablonu masraf ekranının ön doldurmasına çevirir
+function templateToPrefill(t) {
+  const cur = S.g.currency;
+  const foreign = t.currency && t.currency !== cur;
+  return {
+    templateId: t.id, name: t.name, description: t.description, category: t.category,
+    amount: foreign ? null : t.amount, cur: t.currency || cur, orig: foreign ? t.amount : null,
+    payer: t.payerId, type: t.splitType, on: t.split.map((e) => e.userId),
+    vals: t.splitType === 'equal' ? [] : t.split.map((e) => [e.userId, t.splitType === 'exact' ? kurusToInput(e.value) : String(e.value).replace('.', ',')]),
+  };
+}
+
+/* ---------------- Grup bütçesi ---------------- */
+async function tabBudget(body) {
+  const d = await api('GET', `/groups/${S.g.id}/budgets`);
+  S.budgets = d.budgets;
+  const m = d.month;
+  const maxC = Math.max(1, ...m.byCategory.map((c) => c.total));
+  body.innerHTML = `
+    <div class="section-title" style="margin-top:4px"><span>Bütçeler</span><button class="btn ghost sm" data-act="newBudget">＋ Bütçe ekle</button></div>
+    ${d.budgets.length ? `<div class="list">${d.budgets.map((b, i) => {
+      const c = catInfo(b.category);
+      return `<button class="item budget" data-act="editBudget" data-i="${i}">
+        <div class="badge-ico" style="background:${c.c}22">${c.i}</div>
+        <div class="main"><div class="title">${esc(c.l)} <span class="chip">${b.period === 'week' ? 'Haftalık' : 'Aylık'}</span></div>
+          <div class="meter lv-${b.level}"><i style="width:${Math.min(100, b.percent)}%"></i><u style="left:${b.infoAt}%"></u><u style="left:${b.warnAt}%"></u></div>
+          <div class="sub">${money(b.spent)} / ${money(b.limit)} · ${b.over ? `<b class="neg">${money(b.over)} aşıldı</b>` : `kalan ${money(b.remaining)}`}</div></div>
+        <div class="right"><span class="amt lvt-${b.level}">%${b.percent}</span>${LEVEL_LABEL[b.level] ? `<small class="lvt-${b.level}">${LEVEL_LABEL[b.level]}</small>` : ''}</div></button>`;
+    }).join('')}</div>
+    <p class="hint" style="text-align:center">Her masraf bütçeye bir kez sayılır, iadeler düşülür. Eşiklere gelince ve limit dolunca grupta herkese bir kez haber verilir.</p>`
+    : `<div class="card empty"><div class="e">📊</div><b>Henüz bütçe yok</b>Aylık ya da haftalık bir limit belirle. Market, fatura, ulaşım gibi kategorilere ayrı limit de koyabilirsin. Limite yaklaşınca herkese haber verilir.
+        <div style="margin-top:14px"><button class="btn" data-act="newBudget">Bütçe belirle</button></div></div>`}
+    <div class="card"><h2>${fmtMonth(m.from.slice(0, 7))} · kategori dağılımı</h2>
+      ${m.byCategory.length ? `${m.byCategory.map((c) => { const k = catInfo(c.category); return `
+        <div style="margin:9px 0"><div style="display:flex;justify-content:space-between;font-size:14px"><span>${k.i} ${k.l}</span><b>${money(c.total)} <small class="muted">%${Math.round((c.total * 100) / m.total)}</small></b></div>
+        <div class="bal-bar" style="height:7px"><i style="width:${(c.total / maxC) * 100}%;background:${k.c}"></i></div></div>`; }).join('')}
+        <div class="kv" style="border-top:1px solid var(--line);margin-top:8px;padding-top:8px"><span>Bu ay toplam</span><b>${money(m.total)}</b></div>`
+      : '<p class="muted" style="margin:0;font-size:14px">Bu ay henüz masraf yok.</p>'}
+    </div>`;
+}
+
+function openBudgetSheet(b = null) {
+  const st = { category: b?.category || '*', period: b?.period || 'month' };
+  const cats = [['*', catInfo('*')], ...Object.entries(CAT)];
+  const el = sheet(`
+    <div class="sheet-head"><h3>${b ? esc(budgetName(b)) : 'Yeni bütçe'}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+    ${b ? '' : `<div class="field"><label>Ne için?</label><div class="chips" id="bg-cat">${cats.map(([k, c]) => `<button type="button" class="pick" data-cat="${k}">${c.i} ${k === '*' ? 'Toplam (bütün masraflar)' : c.l}</button>`).join('')}</div></div>
+    <div class="field"><label>Dönem</label><div class="seg" id="bg-period"><button type="button" data-period="month">Aylık</button><button type="button" data-period="week">Haftalık</button></div></div>`}
+    <div class="card" style="padding:10px 16px"><div class="amount-box"><input id="bg-limit" inputmode="decimal" placeholder="Limit" value="${b ? kurusToInput(b.limit) : ''}" aria-label="Limit"><span class="cur">${curSymbol(S.g.currency)}</span></div></div>
+    <div class="field"><label>Uyarı eşikleri</label>
+      <div class="shop-add" style="margin:0"><span class="thr">ℹ️ Bilgi %</span><input class="input" id="bg-info" inputmode="numeric" value="${b?.infoAt ?? 50}" aria-label="Bilgilendirme eşiği"><span class="thr">⚠️ Uyarı %</span><input class="input" id="bg-warn" inputmode="numeric" value="${b?.warnAt ?? 80}" aria-label="Uyarı eşiği"></div>
+      <div class="hint">Limit dolunca (%100) ve aşılınca da ayrıca haber verilir.</div></div>
+    <button class="btn block" data-x="save">${b ? 'Kaydet' : 'Bütçeyi belirle'}</button>
+    ${b ? '<button class="btn danger block" data-x="delete" style="margin-top:8px">Bütçeyi kaldır</button>' : ''}
+    <p class="err" id="bg-err"></p>`);
+  const draw = () => {
+    $$('#bg-cat .pick', el).forEach((x) => x.classList.toggle('on', x.dataset.cat === st.category));
+    $$('#bg-period button', el).forEach((x) => x.classList.toggle('on', x.dataset.period === st.period));
+  };
+  draw();
+  el.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-cat],[data-period],[data-x]');
+    if (!t) return;
+    if (t.dataset.cat) { st.category = t.dataset.cat; return draw(); }
+    if (t.dataset.period) { st.period = t.dataset.period; return draw(); }
+    const x = t.dataset.x;
+    if (x === 'close') return closeSheet();
+    try {
+      if (x === 'delete') {
+        if (!(await confirmBox('Bütçe kaldırılsın mı?', `${budgetName(b)} silinecek. Masraflar etkilenmez.`, 'Kaldır'))) return;
+        await api('DELETE', `/budgets/${b.id}`, {}); toast('Bütçe kaldırıldı'); return renderGroup(S.g.id, 'butce');
+      }
+      if (x === 'save') {
+        const limit = parseAmount($('#bg-limit', el).value);
+        if (!limit || limit <= 0) { $('#bg-err', el).textContent = 'Geçerli bir limit yaz.'; return; }
+        const body = { limit, infoAt: Number($('#bg-info', el).value), warnAt: Number($('#bg-warn', el).value) };
+        if (b) await api('PATCH', `/budgets/${b.id}`, body);
+        else await api('POST', `/groups/${S.g.id}/budgets`, { ...body, category: st.category, period: st.period });
+        closeSheet(); toast('Bütçe kaydedildi 📊'); renderGroup(S.g.id, 'butce');
+      }
+    } catch (err) { $('#bg-err', el).textContent = err.message; }
+  });
+}
+
+/* ---------------- Borç detayı, kısmi ödeme, taksit ---------------- */
+async function openDebtDetail(fromId, toId) {
+  const d = await api('GET', `/groups/${S.g.id}/debts/${fromId}/${toId}`);
+  const p = d.plan;
+  const reopen = () => renderGroup(S.g.id, currentTab()).then(() => openDebtDetail(fromId, toId));
+  const pct = d.total ? Math.round((d.paid * 100) / d.total) : 0;
+  const oldPlans = d.plans.filter((x) => x.status !== 'active');
+  const el = sheet(`
+    <div class="sheet-head"><div class="who" style="display:flex;align-items:center;gap:6px;flex:1;min-width:0">${av(S.byId.get(fromId), 'sm')}<b>${esc(nameOf(fromId))}</b><span class="arrow">→</span>${av(S.byId.get(toId), 'sm')}<b>${esc(nameOf(toId))}</b></div><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+    <div class="stat-grid three">
+      <div class="stat"><small>Toplam borç</small><b>${money(d.total)}</b></div>
+      <div class="stat"><small>Ödenen</small><b class="pos">${money(d.paid)}</b></div>
+      <div class="stat"><small>Kalan</small><b class="${d.remaining ? 'neg' : 'pos'}">${money(d.remaining)}</b></div>
+    </div>
+    ${d.total ? `<div class="meter lv-paid" style="margin:-4px 2px 14px"><i style="width:${pct}%"></i></div>` : ''}
+    ${p ? planCard(p) : ''}
+    ${d.remaining ? `<div class="btn-row">
+        <button class="btn" data-x="pay">💸 ${p ? 'Taksit öde' : 'Ödeme kaydet'}</button>
+        ${p ? '' : '<button class="btn plain" data-x="plan">🗓️ Taksitlere böl</button>'}
+      </div>
+      <p class="hint" style="text-align:center">Borcun bir kısmını ödeyebilirsin. Kalan tutar otomatik hesaplanır, fazla ödeme kabul edilmez.</p>`
+    : '<div class="card empty" style="padding:16px"><div class="e">🎉</div><b>Bu borç kapandı</b></div>'}
+    <div class="section-title"><span>Ödeme geçmişi</span></div>
+    ${d.payments.length ? `<div class="list">${d.payments.map((x) => `
+      <div class="item ${x.canceled ? 'canceled' : ''}"><div class="badge-ico">${x.canceled ? '↩️' : x.planId ? '🗓️' : '💸'}</div>
+        <div class="main"><div class="title">${money(x.amount)}</div><div class="sub">${fmtDate(x.date)}${x.planId ? ' · taksit' : ''}${x.note ? ` · ${esc(x.note)}` : ''}${x.canceled ? ' · geri alındı' : ''}</div></div>
+        <div class="right">${x.canceled ? '' : `<button class="btn plain sm" data-x="undo" data-id="${x.id}" data-amount="${x.amount}">Geri al</button>`}</div></div>`).join('')}</div>`
+    : '<p class="muted" style="font-size:14px;margin:0 4px">Henüz ödeme yok.</p>'}
+    ${oldPlans.length ? `<p class="hint">Eski planlar: ${oldPlans.map((x) => `${x.installments.length} taksit · ${money(x.total)} (${x.status === 'done' ? 'tamamlandı' : 'iptal'})`).join(', ')}</p>` : ''}`);
+  el.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-x]');
+    if (!t) return;
+    const x = t.dataset.x;
+    try {
+      if (x === 'close') return closeSheet();
+      if (x === 'pay') {
+        const next = p?.installments.find((i) => i.remaining > 0);
+        return openSettle({ fromId, toId, amount: Math.min(d.remaining, next ? next.remaining : d.remaining), debtCheck: true, planId: p?.id || null, onDone: reopen });
+      }
+      if (x === 'plan') return openPlanSheet(fromId, toId, d.remaining);
+      if (x === 'cancelPlan') {
+        if (!(await confirmBox('Taksit planı iptal edilsin mi?', 'Yapılmış ödemeler geçerli kalır, borç değişmez. Sadece ödeme takvimi kaldırılır.', 'Planı iptal et'))) return;
+        await api('DELETE', `/plans/${p.id}`, {}); toast('Plan iptal edildi'); return reopen();
+      }
+      if (x === 'undo') {
+        if (!(await confirmBox('Ödeme geri alınsın mı?', `${money(Number(t.dataset.amount))} ödeme iptal edilir. Kayıt geçmişte kalır, borç geri gelir.`, 'Geri al'))) return;
+        await api('DELETE', `/payments/${t.dataset.id}`, {}); toast('Ödeme geri alındı'); return reopen();
+      }
+    } catch (err) { toast(err.message); }
+  });
+}
+
+function planCard(p) {
+  const pct = Math.round((p.paid * 100) / p.total);
+  return `<div class="card"><h2>Taksit planı · ${p.installments.length} taksit</h2>
+    <div class="kv"><span>Plan tutarı</span><b>${money(p.total)}</b></div>
+    <div class="kv"><span>Ödenen / kalan</span><b><span class="pos">${money(p.paid)}</span> / <span class="neg">${money(p.remaining)}</span></b></div>
+    <div class="meter lv-paid" style="margin:8px 0 10px"><i style="width:${pct}%"></i></div>
+    ${p.installments.map((it) => `<div class="inst">
+      <div><b>${it.no}. taksit</b> <small class="muted">· ${fmtDate(it.dueDate)}</small>
+        ${it.partial ? `<div class="hint" style="margin:2px 0 0">${money(it.paid)} ödendi · kalan ${money(it.remaining)}</div>` : ''}
+        ${it.paidOn ? `<div class="hint" style="margin:2px 0 0">${fmtDate(it.paidOn)} tarihinde ödendi</div>` : ''}</div>
+      <div class="right"><b>${money(it.amount)}</b>${statusChip(it.status)}</div></div>`).join('')}
+    <button class="btn plain sm" data-x="cancelPlan" style="margin-top:10px">Planı iptal et</button>
+  </div>`;
+}
+
+function openPlanSheet(fromId, toId, remaining) {
+  const st = { count: 3, every: 'month', first: Core.addDays(todayISO(), 7), total: remaining };
+  const el = sheet(`
+    <div class="sheet-head"><h3>Taksitlere böl</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+    <p class="hint" style="margin-top:0">${esc(nameOf(fromId))} → ${esc(nameOf(toId))} · kalan borç ${money(remaining)}. Plan yeni borç oluşturmaz, sadece ödeme takvimidir.</p>
+    <div class="field"><label for="pl-total">Plana alınacak tutar</label><div class="amount-box"><input id="pl-total" inputmode="decimal" value="${kurusToInput(remaining)}"><span class="cur">${curSymbol(S.g.currency)}</span></div></div>
+    <div class="field"><label>Taksit sayısı</label><div class="chips" id="pl-count">${[2, 3, 4, 6, 10, 12].map((n) => `<button type="button" class="pick" data-n="${n}">${n}</button>`).join('')}</div></div>
+    <div class="field"><label>Sıklık</label><div class="seg" id="pl-every"><button type="button" data-every="month">Aylık</button><button type="button" data-every="week">Haftalık</button></div></div>
+    <div class="field"><label for="pl-first">İlk vade</label><input class="input" type="date" id="pl-first" value="${st.first}"></div>
+    <div class="card flat" id="pl-preview" style="padding:6px 14px"></div>
+    <button class="btn block" data-x="save">Planı oluştur</button><p class="err" id="pl-err"></p>`);
+  const draw = () => {
+    $$('#pl-count .pick', el).forEach((b) => b.classList.toggle('on', Number(b.dataset.n) === st.count));
+    $$('#pl-every button', el).forEach((b) => b.classList.toggle('on', b.dataset.every === st.every));
+    let html = '';
+    try {
+      // Önizleme sunucuyla aynı çekirdek fonksiyonla hesaplanır
+      html = Core.makeInstallments(st.total, st.count, st.first, st.every).map((i) => `<div class="kv"><span>${i.no}. taksit · ${fmtDate(i.dueDate)}</span><b>${money(i.amount)}</b></div>`).join('');
+      if (st.total > remaining) html = `<div class="split-status bad">Kalan borçtan (${money(remaining)}) fazla olamaz.</div>`;
+    } catch (err) { html = `<div class="split-status bad">${esc(err.message)}</div>`; }
+    $('#pl-preview', el).innerHTML = html;
+  };
+  draw();
+  $('#pl-total', el).addEventListener('input', (e) => { st.total = parseAmount(e.target.value) || 0; draw(); });
+  $('#pl-first', el).addEventListener('change', (e) => { st.first = e.target.value; draw(); });
+  el.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-n],[data-every],[data-x]');
+    if (!t) return;
+    if (t.dataset.n) { st.count = Number(t.dataset.n); return draw(); }
+    if (t.dataset.every) { st.every = t.dataset.every; return draw(); }
+    if (t.dataset.x === 'close') return closeSheet();
+    if (t.dataset.x === 'save') {
+      try {
+        await api('POST', `/groups/${S.g.id}/plans`, { fromId, toId, total: st.total, count: st.count, firstDue: st.first, every: st.every });
+        toast('Taksit planı hazır 🗓️');
+        await renderGroup(S.g.id, currentTab());
+        openDebtDetail(fromId, toId);
+      } catch (err) { $('#pl-err', el).textContent = err.message; }
+    }
+  });
+}
+
+/* ---------------- Masraf şablonları ---------------- */
+async function tabTemplates(body) {
+  const d = await api('GET', `/groups/${S.g.id}/templates`);
+  S.templates = d.templates;
+  const examples = [['Ev kirası', 'kira'], ['Haftalık market', 'market'], ['İnternet', 'fatura'], ['Tatil yakıtı', 'ulasim']];
+  body.innerHTML = `
+    <div class="section-title" style="margin-top:4px"><span>Masraf şablonları</span><button class="btn ghost sm" data-act="newTemplate">＋ Yeni şablon</button></div>
+    ${d.templates.length ? `<div class="list">${d.templates.map((t, i) => {
+      const c = CAT[t.category] || CAT.diger;
+      const quick = t.amount && (!t.currency || t.currency === S.g.currency);
+      return `<div class="item tpl">
+        <div class="badge-ico" style="background:${c.c}22">${c.i}</div>
+        <div class="main"><div class="title">${esc(t.name)}</div>
+          <div class="sub">${SPLIT_LABEL[t.splitType]} · ${t.split.length} kişi${t.payerId ? ` · ${esc(nameOf(t.payerId))} öder` : ''}${t.used ? ` · ${t.used} kez kullanıldı` : ''}</div></div>
+        <div class="right"><span class="amt">${t.amount ? money(t.amount, t.currency || S.g.currency) : '<small class="muted">tutar sorulur</small>'}</span>
+          <div class="tpl-actions"><button class="btn sm" data-act="useTemplate" data-i="${i}">Kullan</button>${quick ? `<button class="btn ghost sm" data-act="quickTemplate" data-i="${i}" title="Hemen ekle" aria-label="Hemen ekle">⚡</button>` : ''}<button class="btn plain sm" data-act="templateMenu" data-i="${i}" aria-label="Diğer">⋯</button></div></div>
+      </div>`;
+    }).join('')}</div>
+    <p class="hint" style="text-align:center">“Kullan” masraf ekranını doldurur, istersen değiştirip eklersin. ⚡ tek dokunuşla bugünün tarihiyle ekler.</p>`
+    : `<div class="card empty"><div class="e">⭐</div><b>Henüz şablon yok</b>Sık eklediğin masrafları (kira, market, internet) şablon yap, her seferinde tek dokunuşla ekle.
+        <div class="chips" style="justify-content:center;margin-top:14px">${examples.map(([n, c]) => `<button class="pick" data-act="exampleTemplate" data-name="${n}" data-cat="${c}">${CAT[c].i} ${n}</button>`).join('')}</div></div>`}`;
+}
+
+function openTemplateMenu(t) {
+  const c = CAT[t.category] || CAT.diger;
+  const el = sheet(`
+    <div class="sheet-head"><h3>⭐ ${esc(t.name)}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+    <div class="card"><div class="kv"><span>Açıklama</span><b>${esc(t.description)}</b></div>
+      <div class="kv"><span>Kategori</span><b>${c.i} ${c.l}</b></div>
+      <div class="kv"><span>Tutar</span><b>${t.amount ? money(t.amount, t.currency || S.g.currency) : 'her seferinde sorulur'}</b></div>
+      <div class="kv"><span>Bölüşme</span><b>${SPLIT_LABEL[t.splitType]} · ${t.split.map((e) => esc(nameOf(e.userId))).join(', ')}</b></div></div>
+    <div class="btn-row"><button class="btn plain" data-x="edit">✏️ Düzenle</button><button class="btn plain" data-x="copy">📄 Kopyala</button><button class="btn danger" data-x="delete">🗑️ Sil</button></div>`);
+  el.addEventListener('click', async (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x;
+    try {
+      if (x === 'close') closeSheet();
+      if (x === 'edit') openExpenseSheet({ template: t });
+      if (x === 'copy') { await api('POST', `/templates/${t.id}/copy`, {}); closeSheet(); toast('Şablon kopyalandı'); renderGroup(S.g.id, 'sablonlar'); }
+      if (x === 'delete' && await confirmBox('Şablon silinsin mi?', `"${t.name}" silinecek. Daha önce eklenen masraflar kalır.`, 'Sil')) {
+        await api('DELETE', `/templates/${t.id}`, {}); toast('Şablon silindi'); renderGroup(S.g.id, 'sablonlar');
+      }
+    } catch (err) { toast(err.message); }
+  });
+}
+
+/* ---------------- Ödeme takvimi ---------------- */
+const DOW = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+const monthOf = (iso) => `${iso.slice(0, 7)}-01`;
+const isOpen = (e) => e.status !== 'odendi' && e.status !== 'iptal';
+
+function eventRow(e, { showGroup = false } = {}) {
+  const cur = e.currency || S.g?.currency;
+  const amt = e.kind === 'installment' && e.partial
+    ? `<span class="amt">${money(e.remaining, cur)}</span><small class="muted">/ ${money(e.amount, cur)}</small>`
+    : e.amount ? `<span class="amt">${money(e.amount, cur)}</span>` : '';
+  const who = e.responsibleId && !showGroup ? esc(nameOf(e.responsibleId)) : '';
+  return `<button class="item ev" data-act="${showGroup ? 'openUpcoming' : 'openEvent'}" data-key="${esc(e.key)}" data-gid="${e.groupId || ''}">
+    <div class="badge-ico">${KIND_ICON[e.kind]}</div>
+    <div class="main"><div class="title">${esc(e.title)}</div>
+      <div class="sub">${fmtDate(e.date)}${who ? ` · ${who}` : ''}${showGroup ? ` · ${esc(e.groupEmoji)} ${esc(e.groupName)}` : ''}${e.note ? ` · ${esc(e.note)}` : ''}</div></div>
+    <div class="right">${amt}${statusChip(e.status)}</div></button>`;
+}
+
+async function tabCalendar(body) {
+  const today = todayISO();
+  const c = S.cal;
+  if (!c.cursor || c.gid !== S.g.id) Object.assign(c, { cursor: today, day: today, gid: S.g.id });
+  let from;
+  let to;
+  if (c.view === 'ay') {
+    const first = monthOf(c.cursor);
+    from = Core.periodRange('week', first).from;
+    to = Core.periodRange('week', Core.addDays(Core.addMonths(first, 1, 1), -1)).to;
+  } else if (c.view === 'hafta') ({ from, to } = Core.periodRange('week', c.cursor));
+  else { from = Core.addDays(today, -365); to = Core.addDays(today, 60); }
+  const d = await api('GET', `/groups/${S.g.id}/calendar?from=${from}&to=${to}`);
+  S.events = new Map(d.events.map((e) => [e.key, e]));
+  const byDay = new Map();
+  for (const e of d.events) { if (!byDay.has(e.date)) byDay.set(e.date, []); byDay.get(e.date).push(e); }
+  const sum = (list) => list.reduce((a, e) => a + (e.remaining ?? e.amount ?? 0), 0);
+
+  // Bildirim izni: verilmese de takvim ve ana sayfa hatırlatmaları çalışır
+  const LN = window.Capacitor?.Plugins?.LocalNotifications;
+  let notifCard = '';
+  const card = (text, act) => `<div class="card" style="display:flex;gap:12px;align-items:center"><div style="font-size:26px">🔔</div><div style="flex:1"><b>Ödeme hatırlatmaları</b><div class="muted" style="font-size:13px">${text}</div></div><button class="btn sm" data-act="${act}">Aç</button></div>`;
+  if (LOCAL && LN) {
+    const perm = await LN.checkPermissions().catch(() => null);
+    if (perm && perm.display !== 'granted') notifCard = card('Vadesi yaklaşan ödemeler için telefon bildirimi al. İzin vermesen de hatırlatmalar burada görünür.', 'askDueNotif');
+  } else if (!LOCAL && 'Notification' in window && Notification.permission === 'default') {
+    notifCard = card('Vadesi gelen ya da geciken ödemeler için bildirim al.', 'askNotif');
+  }
+
+  let view = '';
+  if (c.view === 'ay') {
+    const first = monthOf(c.cursor);
+    const days = [];
+    for (let x = from; x <= to; x = Core.addDays(x, 1)) days.push(x);
+    const sel = byDay.get(c.day) || [];
+    const monthEv = d.events.filter((e) => e.date.slice(0, 7) === first.slice(0, 7));
+    view = `
+      <div class="cal-nav"><button class="icon-btn" data-act="calMove" data-d="-1" aria-label="Önceki ay">‹</button><b>${fmtMonth(first.slice(0, 7))}</b><button class="icon-btn" data-act="calMove" data-d="1" aria-label="Sonraki ay">›</button></div>
+      <div class="cal-grid">${DOW.map((x) => `<div class="dow">${x}</div>`).join('')}
+        ${days.map((x) => { const ev = byDay.get(x) || []; return `<button class="cal-day ${x.slice(0, 7) !== first.slice(0, 7) ? 'out' : ''} ${x === today ? 'today' : ''} ${x === c.day ? 'sel' : ''}" data-act="calDay" data-day="${x}" aria-label="${fmtDate(x)}${ev.length ? `, ${ev.length} kayıt` : ''}">
+          <span>${Number(x.slice(8))}</span><div class="cal-dots">${ev.slice(0, 4).map((e) => `<i class="dot-${e.status}"></i>`).join('')}</div></button>`; }).join('')}</div>
+      <div class="cal-legend">${['gecikmis', 'yaklasiyor', 'bekliyor', 'odendi'].map((k) => `<span><i class="dot-${k}"></i>${STATUS[k]}</span>`).join('')}</div>
+      <div class="section-title"><span>${fmtDate(c.day)}${c.day === today ? ' · bugün' : ''}</span></div>
+      ${sel.length ? `<div class="list">${sel.map((e) => eventRow(e)).join('')}</div>` : '<p class="muted" style="font-size:14px;margin:0 4px 10px">Bu gün için kayıt yok.</p>'}
+      <div class="stat-grid"><div class="stat"><small>Bu ay bekleyen</small><b>${money(sum(monthEv.filter(isOpen)))}</b></div>
+        <div class="stat"><small>Gecikmiş</small><b class="${monthEv.some((e) => e.status === 'gecikmis') ? 'neg' : ''}">${monthEv.filter((e) => e.status === 'gecikmis').length} ödeme</b></div></div>`;
+  } else if (c.view === 'hafta') {
+    const days = [];
+    for (let x = from; x <= to; x = Core.addDays(x, 1)) days.push(x);
+    view = `
+      <div class="cal-nav"><button class="icon-btn" data-act="calMove" data-d="-1" aria-label="Önceki hafta">‹</button><b>${fmtDate(from)} – ${fmtDate(to)}</b><button class="icon-btn" data-act="calMove" data-d="1" aria-label="Sonraki hafta">›</button></div>
+      ${days.map((x, i) => { const ev = byDay.get(x) || []; return `<div class="week-day ${x === today ? 'today' : ''}"><div class="wd-head">${DOW[i]} · ${fmtDate(x)}${x === today ? ' · bugün' : ''}</div>
+        ${ev.length ? `<div class="list">${ev.map((e) => eventRow(e)).join('')}</div>` : '<div class="wd-empty">—</div>'}</div>`; }).join('')}`;
+  } else {
+    const open = d.events.filter(isOpen);
+    const late = open.filter((e) => e.status === 'gecikmis');
+    const week = open.filter((e) => e.status !== 'gecikmis' && e.date <= Core.addDays(today, 7));
+    const later = open.filter((e) => e.date > Core.addDays(today, 7));
+    const block = (title, list, cls = '') => (list.length ? `<div class="section-title"><span class="${cls}">${title} · ${money(sum(list))}</span></div><div class="list">${list.map((e) => eventRow(e)).join('')}</div>` : '');
+    view = open.length ? block('Gecikmiş', late, 'neg') + block('Bu hafta', week) + block('Sonraki 2 ay', later)
+      : '<div class="card empty"><div class="e">✅</div><b>Bekleyen ödeme yok</b>Kira, fatura ve taksitler burada vadesine göre listelenir.</div>';
+  }
+
+  body.innerHTML = `
+    ${notifCard}
+    <div class="cal-top"><div class="seg">${[['ay', 'Ay'], ['hafta', 'Hafta'], ['liste', 'Yaklaşanlar']].map(([k, l]) => `<button type="button" data-act="calView" data-v="${k}" class="${c.view === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <button class="btn ghost sm" data-act="newReminder">＋ Ekle</button></div>
+    ${view}
+    <p class="hint" style="text-align:center">🔁 Kira, aidat gibi tekrarlayanlar vadesi gelince kendiliğinden masraf olur. Gelecekteki kayıtlar bakiyeye eklenmez.</p>`;
+}
+
+function openEvent(e) {
+  if (!e) return;
+  if (e.kind === 'installment') return openDebtDetail(e.responsibleId, e.toId);
+  if (e.kind === 'expense') return openExpenseDetail(e.refId);
+  if (e.kind === 'recurring') {
+    const el = sheet(`<div class="sheet-head"><h3>🔁 ${esc(e.title)}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+      <div class="card"><div class="kv"><span>Tarih</span><b>${fmtDate(e.date)}</b></div><div class="kv"><span>Tutar</span><b>${money(e.amount)}</b></div>
+        <div class="kv"><span>Ödeyecek</span><b>${esc(nameOf(e.responsibleId))}</b></div><div class="kv"><span>Durum</span>${statusChip(e.status)}</div></div>
+      <p class="hint">Tekrarlayan masraf. Vadesi gelince masraf olarak kendiliğinden eklenir, ayrıca bir şey yapmana gerek yok.</p>
+      <button class="btn plain block" data-x="manage">Tekrarlayan masrafları yönet</button>`);
+    el.addEventListener('click', (ev) => { const x = ev.target.closest('[data-x]')?.dataset.x; if (x === 'close') closeSheet(); if (x === 'manage') { closeSheet(); go(`#/g/${S.g.id}/ayarlar`); } });
+    return;
+  }
+  // Elle eklenen hatırlatma / planlanan masraf
+  const el = sheet(`<div class="sheet-head"><h3>📅 ${esc(e.title)}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+    <div class="card"><div class="kv"><span>Son ödeme</span><b>${fmtDate(e.date)}</b></div>
+      ${e.amount ? `<div class="kv"><span>Tutar</span><b>${money(e.amount)}</b></div>` : ''}
+      <div class="kv"><span>Sorumlu</span><b>${e.responsibleId ? esc(nameOf(e.responsibleId)) : '—'}</b></div>
+      <div class="kv"><span>Durum</span>${statusChip(e.status)}</div>
+      ${e.note ? `<div style="margin-top:8px;white-space:pre-wrap">${esc(e.note)}</div>` : ''}</div>
+    ${isOpen(e) ? `<button class="btn block" data-x="toExpense">🧾 Ödendi, masraf olarak ekle</button>
+      <div class="btn-row" style="margin-top:8px"><button class="btn plain" data-x="paid">✓ Sadece ödendi işaretle</button><button class="btn plain" data-x="cancel">İptal et</button></div>`
+    : `<div class="btn-row">${e.expenseId ? '<button class="btn plain" data-x="openExp">🧾 Masrafı aç</button>' : '<button class="btn plain" data-x="reopen">↻ Yeniden aç</button>'}</div>`}
+    <div class="btn-row" style="margin-top:8px"><button class="btn plain" data-x="edit">✏️ Düzenle</button><button class="btn danger" data-x="delete">🗑️ Sil</button></div>
+    <p class="hint">Takvimdeki kayıtlar masrafa çevrilene kadar borçlara eklenmez.</p>`);
+  el.addEventListener('click', async (ev) => {
+    const x = ev.target.closest('[data-x]')?.dataset.x;
+    try {
+      if (x === 'close') closeSheet();
+      if (x === 'toExpense') openExpenseSheet({ prefill: { description: e.title, amount: e.amount, category: e.category, payer: e.responsibleId || S.me.id, reminderId: e.refId } });
+      if (x === 'paid' || x === 'cancel' || x === 'reopen') {
+        await api('PATCH', `/reminders/${e.refId}`, { status: { paid: 'odendi', cancel: 'iptal', reopen: 'bekliyor' }[x] });
+        closeSheet(); toast({ paid: 'Ödendi olarak işaretlendi', cancel: 'İptal edildi', reopen: 'Yeniden açıldı' }[x]); renderGroup(S.g.id, 'takvim');
+      }
+      if (x === 'openExp') openExpenseDetail(e.expenseId);
+      if (x === 'edit') openReminderSheet(e);
+      if (x === 'delete' && await confirmBox('Kayıt silinsin mi?', `"${e.title}" takvimden silinecek.`, 'Sil')) {
+        await api('DELETE', `/reminders/${e.refId}`, {}); toast('Silindi'); renderGroup(S.g.id, 'takvim');
+      }
+    } catch (err) { toast(err.message); }
+  });
+}
+
+function openReminderSheet(e = null) {
+  const st = { resp: e?.responsibleId || null, cat: e?.category || null };
+  const el = sheet(`
+    <div class="sheet-head"><h3>${e ? 'Kaydı düzenle' : 'Takvime ekle'}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+    <div class="field"><label for="rm-title">Ne ödenecek?</label><input class="input" id="rm-title" maxlength="60" value="${esc(e?.title || '')}" placeholder="Örn. Elektrik faturası, aidat, su"></div>
+    <div class="card" style="padding:10px 16px"><div class="amount-box"><input id="rm-amount" inputmode="decimal" placeholder="Tutar (isteğe bağlı)" value="${e?.amount ? kurusToInput(e.amount) : ''}" aria-label="Tutar"><span class="cur">${curSymbol(S.g.currency)}</span></div></div>
+    <div class="field"><label for="rm-date">Son ödeme tarihi</label><input class="input" type="date" id="rm-date" value="${e?.date || Core.addDays(todayISO(), 3)}"></div>
+    <div class="field"><label>Sorumlu</label><div class="chips scroll" id="rm-resp"><button type="button" class="pick" data-resp="">Belli değil</button>${S.members.map((m) => `<button type="button" class="pick" data-resp="${m.id}">${esc(m.avatar)} ${esc(m.id === S.me.id ? 'Ben' : m.name)}</button>`).join('')}</div></div>
+    <div class="field"><label>Kategori</label><div class="chips scroll" id="rm-cat">${Object.entries(CAT).map(([k, c]) => `<button type="button" class="pick" data-cat="${k}">${c.i} ${c.l}</button>`).join('')}</div></div>
+    <div class="field"><label for="rm-note">Açıklama <span class="muted" style="font-weight:400">(isteğe bağlı)</span></label><input class="input" id="rm-note" maxlength="200" value="${esc(e?.note || '')}" placeholder="Abone no, nereden ödenir…"></div>
+    <button class="btn block" data-x="save">${e ? 'Kaydet' : 'Takvime ekle'}</button><p class="err" id="rm-err"></p>`);
+  const draw = () => {
+    $$('#rm-resp .pick', el).forEach((b) => b.classList.toggle('on', (Number(b.dataset.resp) || null) === st.resp));
+    const cat = st.cat || guessCat($('#rm-title', el).value);
+    $$('#rm-cat .pick', el).forEach((b) => b.classList.toggle('on', b.dataset.cat === cat));
+  };
+  draw();
+  $('#rm-title', el).addEventListener('input', draw);
+  el.addEventListener('click', async (ev) => {
+    const t = ev.target.closest('[data-resp],[data-cat],[data-x]');
+    if (!t) return;
+    if (t.dataset.resp !== undefined) { st.resp = Number(t.dataset.resp) || null; return draw(); }
+    if (t.dataset.cat) { st.cat = t.dataset.cat; return draw(); }
+    if (t.dataset.x === 'close') return closeSheet();
+    if (t.dataset.x === 'save') {
+      const raw = $('#rm-amount', el).value.trim();
+      const amount = raw ? parseAmount(raw) : null;
+      if (raw && !(amount > 0)) { $('#rm-err', el).textContent = 'Tutar anlaşılamadı.'; return; }
+      const title = $('#rm-title', el).value;
+      const body = { title, amount, dueDate: $('#rm-date', el).value, responsibleId: st.resp, category: st.cat || guessCat(title), note: $('#rm-note', el).value.trim() || null };
+      try {
+        if (e) await api('PATCH', `/reminders/${e.refId}`, body);
+        else await api('POST', `/groups/${S.g.id}/reminders`, body);
+        closeSheet(); toast(e ? 'Kaydedildi' : 'Takvime eklendi 📅');
+        Object.assign(S.cal, { day: body.dueDate, cursor: body.dueDate });
+        renderGroup(S.g.id, 'takvim');
+      } catch (err) { $('#rm-err', el).textContent = err.message; }
+    }
+  });
+}
+
+/* ---------------- Ana sayfa: yaklaşan ödemeler + bildirim ---------------- */
+async function loadUpcoming() {
+  const box = $('#dash-upcoming');
+  if (!box) return;
+  let u;
+  try { u = await api('GET', '/upcoming?days=7'); } catch { return; }
+  S.upcoming = new Map(u.events.map((e) => [`${e.groupId}:${e.key}`, e]));
+  const list = u.events.slice(0, 4);
+  if (list.length && document.body.contains(box)) {
+    const late = u.events.filter((e) => e.status === 'gecikmis').length;
+    box.innerHTML = `<div class="section-title"><span>Yaklaşan ödemeler${late ? ` · <span class="neg">${late} gecikmiş</span>` : ''}</span></div>
+      <div class="list">${list.map((e) => eventRow(e, { showGroup: true })).join('')}</div>`;
+  }
+  notifyDue(u.events);
+}
+
+// Cihaz bildirimi: Android'de yerel bildirim planlanır (sunucu yok), web'de izin varsa günde bir kez gösterilir.
+// İzin yoksa hiçbir şey kaybolmaz: ana sayfadaki ve takvimdeki uygulama içi hatırlatmalar çalışmaya devam eder.
+async function notifyDue(events) {
+  const today = todayISO();
+  const LN = window.Capacitor?.Plugins?.LocalNotifications;
+  if (LOCAL && LN) return scheduleNative(LN, events).catch(() => {});
+  if (!('Notification' in window) || Notification.permission !== 'granted' || !navigator.serviceWorker) return;
+  for (const k of Object.keys(localStorage)) if (k.startsWith('kk_due_') && !k.endsWith(today)) localStorage.removeItem(k);
+  const fresh = events.filter((e) => (e.status === 'gecikmis' || e.date <= Core.addDays(today, 1)) && !localStorage.getItem(`kk_due_${e.groupId}_${e.key}_${today}`));
+  if (!fresh.length) return;
+  fresh.forEach((e) => localStorage.setItem(`kk_due_${e.groupId}_${e.key}_${today}`, '1'));
+  const e = fresh[0];
+  const body = fresh.length === 1 ? `${e.title} · ${e.status === 'gecikmis' ? 'gecikti' : e.date === today ? 'bugün' : 'yarın'}${e.amount ? ` · ${money(e.remaining ?? e.amount, e.currency)}` : ''}` : `${fresh.length} ödeme yaklaşıyor ya da gecikti`;
+  navigator.serviceWorker.ready.then((reg) => reg.showNotification('Kimkime · ödeme hatırlatması', { body, icon: '/icon.svg', tag: 'kimkime-due', data: { url: `/#/g/${e.groupId}/takvim` } })).catch(() => {});
+}
+
+const hashId = (s) => { let h = 7; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) | 0; return (Math.abs(h) % 2000000000) + 1; };
+// Telefonda vadeden bir gün önce ve vade günü sabah 9'da bildirim planlanır (her açılışta yeniden kurulur)
+async function scheduleNative(LN, events) {
+  const perm = await LN.checkPermissions();
+  if (perm.display !== 'granted') return;
+  const prev = JSON.parse(localStorage.getItem('kk_ln_ids') || '[]');
+  if (prev.length) await LN.cancel({ notifications: prev.map((id) => ({ id })) });
+  const now = Date.now();
+  const list = [];
+  for (const e of events) {
+    const at = new Date(`${e.date}T09:00:00`);
+    const what = `${e.title}${e.amount ? ` · ${money(e.remaining ?? e.amount, e.currency)}` : ''}`;
+    for (const [when, word] of [[new Date(at - 86400000), 'Yarın'], [at, 'Bugün']]) {
+      if (when > now) list.push({ id: hashId(`${e.groupId}:${e.key}:${word}`), title: 'Kimkime · ödeme hatırlatması', body: `${word}: ${what}`, schedule: { at: when, allowWhileIdle: true }, extra: { url: `#/g/${e.groupId}/takvim` } });
+    }
+  }
+  const take = list.slice(0, 60);
+  if (take.length) await LN.schedule({ notifications: take });
+  localStorage.setItem('kk_ln_ids', JSON.stringify(take.map((n) => n.id)));
+}
+if (LOCAL) {
+  // Bildirime dokununca ilgili grubun takvimi açılır
+  window.Capacitor?.Plugins?.LocalNotifications?.addListener('localNotificationActionPerformed', (a) => {
+    const url = a?.notification?.extra?.url;
+    if (url) location.hash = url;
+  });
+}
+
 /* ---------------- Genel eylemler ---------------- */
 document.addEventListener('click', async (e) => {
   const tab = e.target.closest('[data-tab]');
@@ -1390,6 +1950,7 @@ document.addEventListener('click', async (e) => {
       case 'askNotif': {
         const p = await Notification.requestPermission();
         toast(p === 'granted' ? 'Bildirimler açık 🔔' : 'Bildirim izni verilmedi');
+        if (location.hash.includes('/takvim')) return tabCalendar($('#tabBody'));
         return renderNotifications();
       }
       case 'addExpense': return openExpenseSheet();
@@ -1417,7 +1978,7 @@ document.addEventListener('click', async (e) => {
       case 'copyIban': return copy(S.byId.get(Number(t.dataset.uid)).iban.replace(/\s/g, ''), 'IBAN kopyalandı');
       case 'openPayment': {
         const from = Number(t.dataset.from); const to = Number(t.dataset.to);
-        if (await confirmBox('Ödeme geri alınsın mı?', `${nameOf(from)} → ${nameOf(to)}: ${money(Number(t.dataset.amount))}. Kayıt silinir ve borç geri gelir.`, 'Geri al')) {
+        if (await confirmBox('Ödeme geri alınsın mı?', `${nameOf(from)} → ${nameOf(to)}: ${money(Number(t.dataset.amount))}. Ödeme iptal edilir, kayıt geçmişte kalır ve borç geri gelir.`, 'Geri al')) {
           await api('DELETE', `/payments/${t.dataset.id}`, {}); toast('Ödeme geri alındı'); renderGroup(S.g.id, currentTab());
         }
         return;
@@ -1434,6 +1995,39 @@ document.addEventListener('click', async (e) => {
           await api('DELETE', `/groups/${S.g.id}/members/${t.dataset.uid}`, {}); toast('Çıkarıldı'); renderGroup(S.g.id, 'ayarlar');
         }
         return;
+      // --- v1.3
+      case 'debtDetail': { const d = S.debts[Number(t.dataset.i)]; return openDebtDetail(d.fromId, d.toId); }
+      case 'newBudget': return openBudgetSheet();
+      case 'editBudget': return openBudgetSheet(S.budgets[Number(t.dataset.i)]);
+      case 'newTemplate': return openExpenseSheet({ templateMode: true });
+      case 'exampleTemplate': return openExpenseSheet({ templateMode: true, prefill: { name: t.dataset.name, description: t.dataset.name, category: t.dataset.cat } });
+      case 'useTemplate': return openExpenseSheet({ prefill: templateToPrefill(S.templates[Number(t.dataset.i)]) });
+      case 'quickTemplate': {
+        const tp = S.templates[Number(t.dataset.i)];
+        const r = await api('POST', `/templates/${tp.id}/use`, {});
+        navigator.vibrate?.(18);
+        toast(`${tp.name}: ${money(r.expense.amount)} eklendi ✓`);
+        return renderGroup(S.g.id, 'sablonlar');
+      }
+      case 'templateMenu': return openTemplateMenu(S.templates[Number(t.dataset.i)]);
+      case 'calView': S.cal.view = t.dataset.v; return tabCalendar($('#tabBody'));
+      case 'calDay': S.cal.day = t.dataset.day; return tabCalendar($('#tabBody'));
+      case 'calMove': {
+        const n = Number(t.dataset.d);
+        S.cal.cursor = S.cal.view === 'hafta' ? Core.addDays(S.cal.cursor, 7 * n) : Core.addMonths(monthOf(S.cal.cursor), n, 1);
+        S.cal.day = S.cal.cursor.slice(0, 7) === todayISO().slice(0, 7) ? todayISO() : S.cal.cursor;
+        return tabCalendar($('#tabBody'));
+      }
+      case 'openEvent': return openEvent(S.events.get(t.dataset.key));
+      case 'openUpcoming': return go(`#/g/${t.dataset.gid}/takvim`);
+      case 'newReminder': return openReminderSheet();
+      case 'askDueNotif': {
+        const LN = window.Capacitor?.Plugins?.LocalNotifications;
+        const p = await LN.requestPermissions();
+        toast(p.display === 'granted' ? 'Ödeme hatırlatmaları açık 🔔' : 'İzin verilmedi. Hatırlatmalar uygulama içinde görünmeye devam eder.');
+        if (p.display === 'granted') api('GET', '/upcoming?days=60').then((u) => notifyDue(u.events)).catch(() => {});
+        return tabCalendar($('#tabBody'));
+      }
       case 'stopRecurring':
         if (await confirmBox('Tekrar durdurulsun mu?', 'Geçmiş masraflar kalır, bundan sonra otomatik eklenmez.', 'Durdur')) {
           await api('DELETE', `/recurring/${t.dataset.id}`, {}); toast('Durduruldu'); renderGroup(S.g.id, 'ayarlar');
