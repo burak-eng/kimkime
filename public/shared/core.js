@@ -126,7 +126,7 @@
     market: ['market', 'migros', 'bim', 'a101', 'şok', 'sok', 'carrefour', 'file', 'bakkal', 'manav', 'kasap', 'pazar', 'ekmek', 'süt', 'yumurta'],
     kira: ['kira', 'depozito', 'emlak'],
     fatura: ['fatura', 'elektrik', 'su faturası', 'doğalgaz', 'dogalgaz', 'internet', 'wifi', 'telefon', 'aidat', 'gaz'],
-    yemek: ['yemek', 'restoran', 'lokanta', 'pizza', 'döner', 'doner', 'burger', 'kahve', 'cafe', 'kafe', 'çay', 'yemeksepeti', 'getir', 'kahvaltı', 'tatlı', 'balık', 'kumpir', 'lahmacun', 'pide'],
+    yemek: ['yemek', 'yemeğ', 'restoran', 'lokanta', 'pizza', 'döner', 'doner', 'burger', 'kahve', 'cafe', 'kafe', 'çay', 'yemeksepeti', 'getir', 'kahvaltı', 'tatlı', 'balık', 'kumpir', 'lahmacun', 'pide'],
     ulasim: ['taksi', 'benzin', 'akaryakıt', 'mazot', 'otobüs', 'otobus', 'metro', 'izmirim', 'istanbulkart', 'uber', 'bitaksi', 'otopark', 'köprü', 'otoyol', 'hgs', 'feribot', 'bilet', 'tren'],
     eglence: ['sinema', 'konser', 'bar', 'netflix', 'spotify', 'youtube', 'disney', 'oyun', 'bowling', 'tiyatro', 'parti', 'maç', 'mac'],
     tatil: ['otel', 'uçak', 'ucak', 'tatil', 'airbnb', 'pansiyon', 'kamp', 'tur'],

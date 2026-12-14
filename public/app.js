@@ -25,7 +25,7 @@ const CAT_WORDS = {
   market: ['market', 'migros', 'bim', 'a101', 'şok', 'carrefour', 'bakkal', 'manav', 'kasap', 'pazar', 'ekmek', 'süt'],
   kira: ['kira', 'depozito'],
   fatura: ['fatura', 'elektrik', 'doğalgaz', 'internet', 'wifi', 'telefon', 'aidat', ' su '],
-  yemek: ['yemek', 'restoran', 'pizza', 'döner', 'burger', 'kahve', 'kafe', 'cafe', 'kahvaltı', 'tatlı', 'lahmacun', 'pide', 'getir', 'yemeksepeti'],
+  yemek: ['yemek', 'yemeğ', 'restoran', 'pizza', 'döner', 'burger', 'kahve', 'kafe', 'cafe', 'kahvaltı', 'tatlı', 'lahmacun', 'pide', 'getir', 'yemeksepeti'],
   ulasim: ['taksi', 'benzin', 'akaryakıt', 'otobüs', 'metro', 'izmirim', 'istanbulkart', 'otopark', 'hgs', 'bilet', 'uber', 'feribot'],
   eglence: ['sinema', 'konser', 'bar', 'netflix', 'spotify', 'oyun', 'bowling', 'tiyatro', 'maç', 'parti'],
   tatil: ['otel', 'uçak', 'tatil', 'airbnb', 'pansiyon', 'kamp'],
@@ -33,10 +33,10 @@ const CAT_WORDS = {
   saglik: ['eczane', 'ilaç', 'doktor', 'hastane'],
 };
 const GTYPE = { ev: 'Ev', tatil: 'Tatil', yurt: 'Yurt', cift: 'Çift', is: 'İş', etkinlik: 'Etkinlik', diger: 'Diğer' };
-const SPLIT_LABEL = { equal: 'Eşit', exact: 'Tutar', percent: 'Yüzde', shares: 'Pay' };
+const SPLIT_LABEL = { equal: 'Eşit', exact: 'Tutar', percent: 'Yüzde', shares: 'Pay', items: 'Kalem' };
 const TABS = [['masraflar', 'Masraflar'], ['bakiye', 'Bakiyeler'], ['liste', 'Liste'], ['grafik', 'Grafikler'], ['akis', 'Akış'], ['ayarlar', 'Ayarlar']];
 
-const S = { me: null, meta: null, g: null, members: [], debts: [], byId: new Map() };
+const S = { me: null, meta: null, g: null, members: [], debts: [], byId: new Map(), unread: 0, ver: null, dash: null, after: null };
 const LOCAL = !!window.KK_LOCAL; // Telefon uygulaması: veriler cihazda, giriş/davet yok
 
 /* ---------------- Biçimlendirme ---------------- */
@@ -203,6 +203,7 @@ async function route() {
   if (S.me === null) {
     try { S.me = (await fetchMe()) || false; } catch { S.me = false; }
   }
+  if (S.me && !LOCAL && !poll.started) { poll.started = true; poll(); }
   if (parts[0] === 'kvkk') return renderKvkk();
   if (!S.me && LOCAL) return renderWelcome();
   if (!S.me) {
@@ -215,6 +216,8 @@ async function route() {
   if (parts[0] === 'g' && parts[1]) return renderGroup(Number(parts[1]), parts[2] || 'masraflar');
   if (parts[0] === 'katil' && parts[1]) return renderJoin(parts[1]);
   if (parts[0] === 'profil') return renderProfile();
+  if (parts[0] === 'arkadaslar') return renderFriends();
+  if (parts[0] === 'bildirimler') return renderNotifications();
   return renderDashboard();
 }
 async function fetchMe() {
@@ -322,6 +325,7 @@ async function shareFile(name, mime, text) {
 /* ---------------- Ana sayfa ---------------- */
 async function renderDashboard() {
   const d = await api('GET', '/dashboard');
+  S.dash = d;
   const net = d.owed - d.owe;
   const hour = new Date().getHours();
   const hi = hour < 6 ? 'İyi geceler' : hour < 12 ? 'Günaydın' : hour < 18 ? 'İyi günler' : 'İyi akşamlar';
@@ -329,16 +333,21 @@ async function renderDashboard() {
   <header class="topbar">
     <div class="logo"><div class="logo-mark">₺</div>Kimkime</div>
     <div style="flex:1"></div>
-    <button class="icon-btn" data-act="newGroup" aria-label="Yeni grup">＋</button>
+    ${LOCAL ? '<button class="icon-btn" data-act="newGroup" aria-label="Yeni grup">＋</button>' : '<a class="icon-btn" href="#/bildirimler" aria-label="Bildirimler">🔔<span class="badge-dot" data-bell></span></a>'}
     <a class="icon-btn" href="#/profil" aria-label="Profil" style="background:${esc(S.me.color)}22">${esc(S.me.avatar)}</a>
   </header>
   <div class="summary">
     <div class="label">${hi} ${esc(S.me.name)} 👋 · Toplam durumun</div>
-    <div class="net">${net === 0 ? 'Hesaplar temiz ✨' : (net > 0 ? '+' : '−') + money(Math.abs(net), 'TRY')}</div>
+    <div class="net" ${net ? `data-count="${Math.abs(net)}" data-sign="${net > 0 ? '+' : '−'}"` : ''}>${net === 0 ? 'Hesaplar temiz ✨' : (net > 0 ? '+' : '−') + money(Math.abs(net), 'TRY')}</div>
     <div class="row">
-      <div class="pill"><small>Alacağın</small><b>${money(d.owed, 'TRY')}</b></div>
-      <div class="pill"><small>Borcun</small><b>${money(d.owe, 'TRY')}</b></div>
+      <div class="pill"><small>Alacağın</small><b data-count="${d.owed}">${money(d.owed, 'TRY')}</b></div>
+      <div class="pill"><small>Borcun</small><b data-count="${d.owe}">${money(d.owe, 'TRY')}</b></div>
     </div>
+  </div>
+  <div class="quick">
+    <button data-act="quickExpense"><span class="qi a">🧾</span>Masraf ekle</button>
+    <a href="#/arkadaslar"><span class="qi b">👥</span>Arkadaşlar</a>
+    ${LOCAL ? '<a href="#/profil"><span class="qi c">💾</span>Yedekle</a>' : '<a href="#/bildirimler"><span class="qi c">🔔</span>Bildirimler<span class="badge-dot" data-bell></span></a>'}
   </div>
   <div class="section-title"><span>Gruplarım</span><button class="btn ghost sm" data-act="newGroup">＋ Yeni grup</button></div>
   ${d.groups.length ? `<div class="list">${d.groups.map((g) => `
@@ -358,6 +367,9 @@ async function renderDashboard() {
       <div class="main"><div class="title" style="font-weight:500;white-space:normal">${esc(a.text)}</div><div class="sub">${esc(a.groupName)} · ${ago(a.at)}</div></div>
     </a>`).join('')}</div>` : ''}
   <p class="footer-note">Kimkime · kim kime ne kadar borçlu?</p>`;
+  if (!root.classList.contains('no-anim')) $$('[data-count]').forEach((el) => countUp(el, 'TRY'));
+  updateBell();
+  if (!localStorage.getItem('kk_onb')) setTimeout(openOnboarding, 450);
 }
 
 function openNewGroup() {
@@ -422,17 +434,20 @@ async function renderGroup(id, tab) {
   <div class="card" style="display:flex;align-items:center;gap:14px">
     <div style="flex:1">
       <div class="muted" style="font-size:13px">${myBal === 0 ? 'Bu grupta' : myBal > 0 ? 'Sana borçlular' : 'Bu gruba borcun'}</div>
-      <div style="font-size:26px;font-weight:800;letter-spacing:-.5px" class="${myBal > 0 ? 'pos' : myBal < 0 ? 'neg' : ''}">${myBal === 0 ? 'ödeşildi ✨' : money(Math.abs(myBal))}</div>
+      <div style="font-size:26px;font-weight:800;letter-spacing:-.5px" class="${myBal > 0 ? 'pos' : myBal < 0 ? 'neg' : ''}" ${myBal ? `data-count="${Math.abs(myBal)}"` : ''}>${myBal === 0 ? 'ödeşildi ✨' : money(Math.abs(myBal))}</div>
       <div class="muted" style="font-size:12px">Toplam harcama ${money(g.total)} · ${g.expenseCount} masraf</div>
     </div>
     ${myBal !== 0 ? `<button class="btn ${myBal < 0 ? '' : 'ghost'} sm" data-act="settleMine">${myBal < 0 ? 'Öde' : 'Hesaplaş'}</button>` : ''}
   </div>
   <nav class="tabs" role="tablist">${TABS.map(([k, l]) => `<button class="tab ${k === tab ? 'on' : ''}" role="tab" data-tab="${k}">${l}</button>`).join('')}</nav>
-  <section id="tabBody"><div class="empty">Yükleniyor…</div></section>
+  <section id="tabBody"><div class="sk"></div><div class="sk"></div><div class="sk"></div></section>
   <button class="fab" data-act="addExpense">＋ Masraf ekle</button>`;
+  if (!root.classList.contains('no-anim')) $$('[data-count]').forEach((el) => countUp(el, g.currency));
+  S.ver = g.version;
   const body = $('#tabBody');
   const fn = { masraflar: tabExpenses, bakiye: tabBalances, liste: tabShopping, grafik: tabStats, akis: tabActivity, ayarlar: tabSettings }[tab] || tabExpenses;
   await fn(body);
+  if (S.after) { const f = S.after; S.after = null; f(); }
 }
 
 // --- Masraflar sekmesi
@@ -473,8 +488,8 @@ function expenseRow(e) {
   const c = CAT[e.category] || CAT.diger;
   return `<button class="item" data-act="openExpense" data-id="${e.id}">
     <div class="badge-ico" style="background:${c.c}22">${c.i}</div>
-    <div class="main"><div class="title">${esc(e.description)}${e.recurringId ? ' <span title="Her ay tekrarlanıyor">🔁</span>' : ''}</div>
-      <div class="sub">${nameOf(e.payerId)} ödedi · ${fmtDate(e.date)}${e.comments ? ` · 💬 ${e.comments}` : ''}</div></div>
+    <div class="main"><div class="title">${esc(e.description)}${e.recurringId ? ' <span title="Her ay tekrarlanıyor">🔁</span>' : ''}${e.hasReceipt ? ' <span title="Fiş var">📎</span>' : ''}</div>
+      <div class="sub">${nameOf(e.payerId)} ödedi · ${fmtDate(e.date)}${e.origCurrency ? ` · ${money(e.origAmount, e.origCurrency)}` : ''}${e.comments ? ` · 💬 ${e.comments}` : ''}</div></div>
     <div class="right"><span class="amt">${money(e.amount)}</span>${myEffect(e)}</div></button>`;
 }
 function paymentRow(p) {
@@ -650,26 +665,36 @@ async function tabSettings(body) {
 /* ---------------- Masraf ekle / düzenle ---------------- */
 function openExpenseSheet({ expense = null, prefill = {} } = {}) {
   const ms = S.members;
+  const cur = S.g.currency;
+  const allIds = () => new Set(ms.map((m) => m.id));
   const st = {
     amount: expense ? expense.amount : prefill.amount || null,
+    cur: expense?.origCurrency || cur,
+    orig: expense?.origAmount || null,
+    rate: expense?.origAmount ? expense.amount / expense.origAmount : 1,
+    items: expense?.items ? expense.items.map((it) => ({ name: it.name, amt: kurusToInput(it.amount), on: new Set(it.userIds) })) : [],
+    receipt: expense?.receipt || null,
+    receiptChanged: false,
     desc: expense?.description || prefill.description || '',
     cat: expense?.category || prefill.category || null,
     catManual: !!(expense || prefill.category),
     payer: expense?.payerId || S.me.id,
     date: expense?.date || todayISO(),
-    type: expense?.splitType || 'equal',
+    type: expense?.items ? 'items' : expense?.splitType || 'equal',
     note: expense?.note || '',
     repeat: false,
     on: new Set(expense ? expense.split.map((s) => s.userId) : ms.map((m) => m.id)),
     vals: new Map(expense && expense.splitType !== 'equal'
-      ? expense.split.map((s) => [s.userId, expense.splitType === 'exact' ? kurusToInput(s.value) : String(s.value).replace('.', ',')])
+      ? expense.split.map((s) => [s.userId, expense.splitType === 'exact' ? kurusToInput(expense.origAmount ? Math.round((s.value * expense.origAmount) / expense.amount) : s.value) : String(s.value).replace('.', ',')])
       : []),
   };
-  const cur = S.g.currency;
+  const curs = [cur, ...(S.meta.currencies || []).filter((c) => c !== cur)];
   const el = sheet(`
     <div class="sheet-head"><h3>${expense ? 'Masrafı düzenle' : 'Yeni masraf'}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
     <div class="card" style="padding:10px 16px 12px">
-      <div class="amount-box"><input id="ex-amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${st.amount ? kurusToInput(st.amount) : ''}" aria-label="Tutar"><span class="cur">${curSymbol(cur)}</span></div>
+      <div class="amount-box"><input id="ex-amount" inputmode="decimal" autocomplete="off" placeholder="0" value="${st.amount ? kurusToInput(st.orig || st.amount) : ''}" aria-label="Tutar">
+        <select class="cur-select" id="ex-cur" aria-label="Para birimi">${curs.map((c) => `<option value="${c}" ${c === st.cur ? 'selected' : ''}>${curSymbol(c)} ${c}</option>`).join('')}</select></div>
+      <div class="fx-row" id="ex-fx" ${st.cur === cur ? 'hidden' : ''}>1 <b id="ex-fx-from">${st.cur}</b> = <input class="input" id="ex-rate" inputmode="decimal" value="${String(Math.round(st.rate * 10000) / 10000).replace('.', ',')}" aria-label="Kur"> ${curSymbol(cur)} <span id="ex-fx-note"></span></div>
       <div class="amount-eval" id="ex-eval">İpucu: “450+120” ya da “1.200/3” yazabilirsin</div>
       <input class="input" id="ex-desc" maxlength="80" placeholder="Ne için? (Migros, elektrik faturası…)" value="${esc(st.desc)}" style="margin-top:8px">
     </div>
@@ -679,6 +704,7 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
     <div class="card flat" style="padding:4px 14px" id="ex-split"></div>
     <div id="ex-status"></div>
     <div class="field" style="margin-top:14px"><label for="ex-date">Tarih</label><input class="input" type="date" id="ex-date" value="${st.date}" max="${todayISO()}"></div>
+    <div class="field"><label>Fiş fotoğrafı <span class="muted" style="font-weight:400">(isteğe bağlı)</span></label><div id="ex-receipt"></div></div>
     <div class="field"><label for="ex-note">Not <span class="muted" style="font-weight:400">(isteğe bağlı)</span></label><textarea class="input" id="ex-note" maxlength="500" placeholder="Fiş numarası, açıklama…">${esc(st.note)}</textarea></div>
     ${expense ? '' : `<label class="toggle card flat" style="padding:12px 14px"><span><b style="font-size:14px">🔁 Her ay tekrarla</b><div class="hint" style="margin:0">Kira, aidat, internet gibi. Her ay aynı gün kendiliğinden eklenir.</div></span><span class="switch"><input type="checkbox" id="ex-repeat"><span></span></span></label>`}
     <button class="btn block" data-x="save" style="margin-top:8px">${expense ? 'Değişiklikleri kaydet' : 'Masrafı ekle'}</button>
@@ -689,8 +715,56 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
     $$('#ex-payer .pick', el).forEach((b) => b.classList.toggle('on', Number(b.dataset.payer) === st.payer));
     $$('#ex-type button', el).forEach((b) => b.classList.toggle('on', b.dataset.type === st.type));
   };
-  const entries = () => ms.filter((m) => st.on.has(m.id)).map((m) => ({ userId: m.id, value: st.type === 'exact' ? parseAmount(st.vals.get(m.id)) || 0 : Number(String(st.vals.get(m.id) ?? '').replace(',', '.')) || 0 }));
+  const toGroup = (k) => (st.cur === cur ? k : Math.round(k * st.rate));
+  const entries = () => ms.filter((m) => st.on.has(m.id)).map((m) => ({ userId: m.id, value: st.type === 'exact' ? toGroup(parseAmount(st.vals.get(m.id)) || 0) : Number(String(st.vals.get(m.id) ?? '').replace(',', '.')) || 0 }));
+  // Kalemler: her kalem seçilen kişiler arasında eşit bölünür; döviz varsa toplam kur ile çevrilir
+  const itemsCalc = () => {
+    const raw = st.items.map((it) => ({ ...it, k: parseAmount(it.amt) || 0 }));
+    const sumOrig = raw.reduce((a, it) => a + it.k, 0);
+    const total = toGroup(sumOrig);
+    const conv = sumOrig ? (previewShares(total, 'shares', raw.map((it, i) => ({ userId: i, value: it.k }))) || []).map((x) => x.amount) : raw.map(() => 0);
+    const per = new Map();
+    const items = raw.map((it, i) => {
+      const ids = ms.filter((m) => it.on.has(m.id)).map((m) => m.id);
+      const amount = conv[i] || 0;
+      if (amount && ids.length) for (const p of previewShares(amount, 'equal', ids.map((userId) => ({ userId })))) per.set(p.userId, (per.get(p.userId) || 0) + p.amount);
+      return { name: it.name.trim(), amount, userIds: ids };
+    });
+    return { sumOrig, total, items, per };
+  };
+  const recompute = () => {
+    const raw = $('#ex-amount', el).value;
+    if (st.type === 'items') {
+      const c = itemsCalc();
+      st.orig = st.cur === cur ? null : c.sumOrig;
+      st.amount = c.total || null;
+    } else {
+      const k = parseAmount(raw);
+      st.orig = st.cur === cur ? null : k;
+      st.amount = k ? toGroup(k) : null;
+    }
+    const isExpr = /[+\-*/x×÷]/.test(raw.replace(/^-/, ''));
+    const conv = st.cur !== cur && st.amount ? ` → ${money(st.amount, cur)}` : '';
+    $('#ex-eval', el).textContent = st.type === 'items'
+      ? (st.amount ? `Kalemlerin toplamı ${money(st.orig || st.amount, st.cur)}${conv}` : 'Tutar kalemlerden hesaplanır')
+      : st.amount ? `${isExpr ? '= ' : ''}${money(st.orig || st.amount, st.cur)}${conv}` : raw ? 'Tutar anlaşılamadı' : 'İpucu: “450+120” ya da “1.200/3” yazabilirsin';
+    drawCalc();
+  };
+  const drawItems = () => {
+    $('#ex-split', el).innerHTML = `${st.items.map((it, i) => `
+      <div class="item-card">
+        <div class="top"><input class="input" data-iname="${i}" maxlength="40" placeholder="Kalem (ör. pizza)" value="${esc(it.name)}">
+          <input class="input amt-in" data-iamt="${i}" inputmode="decimal" placeholder="0 ${curSymbol(st.cur)}" value="${esc(it.amt)}">
+          ${st.items.length > 1 ? `<button type="button" class="x" data-irm="${i}" aria-label="Kalemi sil">✕</button>` : ''}</div>
+        <div class="chips">${ms.map((m) => `<button type="button" class="pick ${it.on.has(m.id) ? 'on' : ''}" data-iuser="${i}:${m.id}">${esc(m.avatar)} ${esc(m.id === S.me.id ? 'Ben' : m.name)}</button>`).join('')}</div>
+      </div>`).join('')}
+      <button type="button" class="btn plain sm block" data-x="addItem" style="margin:4px 0 10px">＋ Kalem ekle</button>
+      <div class="items-sum" id="ex-items-sum"></div>`;
+    drawCalc();
+  };
   const drawSplit = () => {
+    $('#ex-amount', el).readOnly = st.type === 'items';
+    if (st.type === 'items') return drawItems();
     const unit = { equal: '', exact: curSymbol(cur), percent: '%', shares: 'pay' }[st.type];
     $('#ex-split', el).innerHTML = ms.map((m) => `
       <div class="split-row">
@@ -702,6 +776,13 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
     drawCalc();
   };
   const drawCalc = () => {
+    if (st.type === 'items') {
+      const c = itemsCalc();
+      const box = $('#ex-items-sum', el);
+      if (box) box.innerHTML = c.total ? ms.filter((m) => c.per.get(m.id)).map((m) => `<div class="kv"><span>${av(m, 'sm')} ${esc(m.id === S.me.id ? `${m.name} (sen)` : m.name)}</span><b>${money(c.per.get(m.id), cur)}</b></div>`).join('') : '';
+      $('#ex-status', el).innerHTML = c.items.some((it) => it.amount && !it.userIds.length) ? '<div class="split-status bad">Her kalem için en az bir kişi seç.</div>' : '';
+      return;
+    }
     const amount = st.amount || 0;
     const ent = entries();
     const prev = previewShares(amount, st.type, ent);
@@ -725,19 +806,52 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
     $('#ex-status', el).innerHTML = html;
   };
 
+  const drawReceipt = () => {
+    $('#ex-receipt', el).innerHTML = st.receipt
+      ? `<div class="receipt-thumb"><img src="${st.receipt}" alt="Fiş"><button type="button" data-x="rmReceipt" aria-label="Fişi kaldır">✕</button></div>`
+      : `<div class="btn-row"><label class="btn plain" style="cursor:pointer">📷 Fotoğraf çek<input type="file" class="ex-file" accept="image/*" capture="environment" hidden></label>
+         <label class="btn plain" style="cursor:pointer">🖼️ Galeriden seç<input type="file" class="ex-file" accept="image/*" hidden></label></div>`;
+    $$('.ex-file', el).forEach((inp) => inp.addEventListener('change', async (ev) => {
+      const f = ev.target.files[0];
+      if (!f) return;
+      try { st.receipt = await compressImage(f); st.receiptChanged = true; drawReceipt(); } catch { toast('Fotoğraf okunamadı'); }
+    }));
+  };
+
   drawPicks();
   drawSplit();
+  drawReceipt();
+  recompute();
 
-  $('#ex-amount', el).addEventListener('input', (e) => {
-    st.amount = parseAmount(e.target.value);
-    const isExpr = /[+\-*/x×÷]/.test(e.target.value.replace(/^-/, ''));
-    $('#ex-eval', el).textContent = st.amount ? (isExpr ? `= ${money(st.amount, cur)}` : money(st.amount, cur)) : e.target.value ? 'Tutar anlaşılamadı' : 'İpucu: “450+120” ya da “1.200/3” yazabilirsin';
-    drawCalc();
+  $('#ex-amount', el).addEventListener('input', recompute);
+  $('#ex-cur', el).addEventListener('change', async (e) => {
+    st.cur = e.target.value;
+    $('#ex-fx', el).hidden = st.cur === cur;
+    $('#ex-fx-from', el).textContent = st.cur;
+    if (st.cur !== cur) {
+      $('#ex-fx-note', el).textContent = '· kur alınıyor…';
+      const r = await fetchRate(st.cur, cur);
+      if (r) { st.rate = r; $('#ex-rate', el).value = String(Math.round(r * 10000) / 10000).replace('.', ','); $('#ex-fx-note', el).textContent = '· güncel kur'; }
+      else $('#ex-fx-note', el).textContent = '· kuru elle yaz';
+    } else st.rate = 1;
+    if (st.type === 'items') drawItems();
+    recompute();
+  });
+  $('#ex-rate', el).addEventListener('input', (e) => {
+    const r = Number(e.target.value.replace(/\./g, '').replace(',', '.'));
+    if (r > 0) { st.rate = r; $('#ex-fx-note', el).textContent = '· elle girildi'; recompute(); }
   });
   $('#ex-desc', el).addEventListener('input', (e) => { st.desc = e.target.value; if (!st.catManual) { st.cat = null; drawPicks(); } });
   $('#ex-split', el).addEventListener('input', (e) => {
     const v = e.target.dataset.val;
     if (v) { st.vals.set(Number(v), e.target.value); drawCalc(); }
+    if (e.target.dataset.iname) st.items[Number(e.target.dataset.iname)].name = e.target.value;
+    if (e.target.dataset.iamt) {
+      st.items[Number(e.target.dataset.iamt)].amt = e.target.value;
+      const c = itemsCalc();
+      $('#ex-amount', el).value = c.sumOrig ? kurusToInput(c.sumOrig) : '';
+      recompute();
+    }
   });
   $('#ex-split', el).addEventListener('change', (e) => {
     const id = e.target.dataset.on;
@@ -746,8 +860,24 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
     drawSplit();
   });
   el.addEventListener('click', async (e) => {
-    const t = e.target.closest('[data-cat],[data-payer],[data-type],[data-x]');
+    const t = e.target.closest('[data-cat],[data-payer],[data-type],[data-x],[data-iuser],[data-irm]');
     if (!t) return;
+    if (t.dataset.iuser) {
+      const [i, id] = t.dataset.iuser.split(':').map(Number);
+      const on = st.items[i].on;
+      if (on.has(id)) on.delete(id); else on.add(id);
+      t.classList.toggle('on', on.has(id));
+      return recompute();
+    }
+    if (t.dataset.irm) {
+      st.items.splice(Number(t.dataset.irm), 1);
+      drawItems();
+      const c = itemsCalc();
+      $('#ex-amount', el).value = c.sumOrig ? kurusToInput(c.sumOrig) : '';
+      return recompute();
+    }
+    if (t.dataset.x === 'addItem') { st.items.push({ name: '', amt: '', on: allIds() }); drawItems(); $$('[data-iname]', el).at(-1)?.focus(); return; }
+    if (t.dataset.x === 'rmReceipt') { st.receipt = null; st.receiptChanged = true; return drawReceipt(); }
     if (t.dataset.cat) { st.cat = t.dataset.cat; st.catManual = true; drawPicks(); return; }
     if (t.dataset.payer) { st.payer = Number(t.dataset.payer); drawPicks(); return; }
     if (t.dataset.type) {
@@ -759,26 +889,47 @@ function openExpenseSheet({ expense = null, prefill = {} } = {}) {
         on.forEach((m, i) => st.vals.set(m.id, String(i === 0 ? Math.round((100 - base * (on.length - 1)) * 100) / 100 : base).replace('.', ',')));
       }
       if (st.type === 'shares') on.forEach((m) => st.vals.set(m.id, '1'));
-      drawPicks(); drawSplit(); return;
+      if (st.type === 'items' && !st.items.length) {
+        const k = parseAmount($('#ex-amount', el).value);
+        st.items.push({ name: '', amt: k ? kurusToInput(k) : '', on: new Set(st.on) });
+      }
+      drawPicks(); drawSplit(); recompute(); return;
     }
     if (t.dataset.x === 'close') return closeSheet();
     if (t.dataset.x === 'save') {
       const err = $('#ex-err', el);
       if (!st.amount || st.amount <= 0) { err.textContent = 'Geçerli bir tutar yaz.'; $('#ex-amount', el).focus(); return; }
       if (!st.desc.trim()) { err.textContent = 'Ne için harcandığını yaz.'; $('#ex-desc', el).focus(); return; }
-      const ent = entries();
+      let ent = entries();
+      let items = null;
+      if (st.type === 'items') {
+        const c = itemsCalc();
+        if (c.items.some((it) => !it.amount)) { err.textContent = 'Her kalemin tutarını yaz ya da boş kalemi sil.'; return; }
+        if (c.items.some((it) => !it.userIds.length)) { err.textContent = 'Her kalem için en az bir kişi seç.'; return; }
+        items = c.items;
+        ent = [...c.per].filter(([, v]) => v > 0).map(([userId, value]) => ({ userId, value }));
+      }
       if (!ent.length) { err.textContent = 'En az bir kişi seç.'; return; }
       const payload = {
         amount: st.amount, description: st.desc.trim(), category: st.cat || guessCat(st.desc), payerId: st.payer,
-        splitType: st.type, split: st.type === 'equal' ? ent.map((x) => ({ userId: x.userId })) : ent,
+        splitType: st.type === 'items' ? 'exact' : st.type, split: st.type === 'equal' ? ent.map((x) => ({ userId: x.userId })) : ent,
+        items,
+        ...(st.cur !== cur ? { origCurrency: st.cur, origAmount: st.orig } : {}),
+        ...(st.receiptChanged ? { receipt: st.receipt } : {}),
         date: $('#ex-date', el).value || todayISO(), note: $('#ex-note', el).value.trim() || null,
         repeatMonthly: !!$('#ex-repeat', el)?.checked, fromShopping: prefill.fromShopping || [],
       };
+      if (st.type === 'exact' && st.cur !== cur && payload.split.length) {
+        // Kur yuvarlaması: kişi tutarlarının toplamı çevrilmiş tutara eşit olsun
+        const diff = st.amount - payload.split.reduce((a, x) => a + x.value, 0);
+        if (Math.abs(diff) <= payload.split.length) payload.split[0].value += diff;
+      }
       t.disabled = true;
       try {
         if (expense) await api('PUT', `/expenses/${expense.id}`, payload);
         else await api('POST', `/groups/${S.g.id}/expenses`, payload);
         closeSheet();
+        navigator.vibrate?.(18);
         toast(expense ? 'Masraf güncellendi' : `${money(st.amount, cur)} eklendi ✓`);
         renderGroup(S.g.id, prefill.fromShopping ? 'masraflar' : currentTab());
       } catch (ex) { err.textContent = ex.message; t.disabled = false; }
@@ -793,9 +944,12 @@ async function openExpenseDetail(id) {
   const c = CAT[e.category] || CAT.diger;
   const el = sheet(`
     <div class="sheet-head"><div class="badge-ico" style="background:${c.c}22">${c.i}</div><h3>${esc(e.description)}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
-    <div class="card" style="text-align:center"><div style="font-size:34px;font-weight:800;letter-spacing:-.6px">${money(e.amount)}</div>
+    <div class="card" style="text-align:center"><div class="pop" style="font-size:34px;font-weight:800;letter-spacing:-.6px">${money(e.amount)}</div>
+      ${e.origCurrency ? `<div style="font-weight:650;color:var(--ink-2)">${money(e.origAmount, e.origCurrency)} · 1 ${e.origCurrency} = ${(e.amount / e.origAmount).toLocaleString('tr-TR', { maximumFractionDigits: 4 })} ${curSymbol(S.g.currency)}</div>` : ''}
       <div class="muted">${esc(nameOf(e.payerId))} ödedi · ${fmtDate(e.date)} · ${c.l}${e.recurringId ? ' · 🔁 her ay' : ''}</div></div>
-    <div class="card"><h2>Paylar · ${SPLIT_LABEL[e.splitType]}</h2>
+    ${e.receipt ? `<div class="card"><h2>Fiş</h2><img class="receipt-img" src="${e.receipt}" alt="Fiş fotoğrafı" data-x="zoom"></div>` : ''}
+    ${e.items ? `<div class="card"><h2>Kalemler</h2>${e.items.map((it) => `<div class="kv"><span>${esc(it.name || 'Kalem')} <span class="av-stack" style="display:inline-flex;vertical-align:middle;margin-left:6px">${it.userIds.map((id) => av(S.byId.get(id), 'sm')).join('')}</span></span><b>${money(it.amount)}</b></div>`).join('')}</div>` : ''}
+    <div class="card"><h2>Paylar · ${e.items ? 'Kalem kalem' : SPLIT_LABEL[e.splitType]}</h2>
       ${e.shares.map((s) => { const m = S.byId.get(s.userId); return `<div class="kv"><span>${av(m, 'sm')} ${esc(m ? (m.id === S.me.id ? `${m.name} (sen)` : m.name) : 'Eski üye')}</span><b>${money(s.amount)}</b></div>`; }).join('')}
     </div>
     ${e.note ? `<div class="card"><h2>Not</h2><div style="white-space:pre-wrap">${esc(e.note)}</div></div>` : ''}
@@ -811,6 +965,11 @@ async function openExpenseDetail(id) {
   el.addEventListener('click', async (ev) => {
     const x = ev.target.closest('[data-x]')?.dataset.x;
     if (x === 'close') closeSheet();
+    if (x === 'zoom') {
+      const z = sheet(`<div class="sheet-head"><h3>Fiş</h3><button class="icon-btn" data-z="1" aria-label="Kapat">✕</button></div><img src="${e.receipt}" alt="Fiş" style="width:100%;border-radius:14px">`);
+      z.addEventListener('click', (ze) => { if (ze.target.closest('[data-z]')) openExpenseDetail(e.id); });
+      return;
+    }
     if (x === 'edit') openExpenseSheet({ expense: e });
     if (x === 'delete') {
       if (await confirmBox('Masraf silinsin mi?', `"${e.description}" (${money(e.amount)}) silinecek ve bakiyeler yeniden hesaplanacak.`, 'Sil')) {
@@ -858,7 +1017,9 @@ function openSettle({ fromId = S.me.id, toId = null, amount = null } = {}) {
         await api('POST', `/groups/${S.g.id}/payments`, { fromId: st.fromId, toId: st.toId, amount: amt, note: $('#st-note', el).value.trim() || null });
         closeSheet();
         toast('Ödeme kaydedildi 💸');
-        renderGroup(S.g.id, currentTab() === 'masraflar' ? 'masraflar' : 'bakiye');
+        navigator.vibrate?.([15, 40, 15]);
+        await renderGroup(S.g.id, currentTab() === 'masraflar' ? 'masraflar' : 'bakiye');
+        if (!S.debts.length) { confetti(); toast('Herkes ödeşti! 🎉'); }
       } catch (err) { $('#st-err', el).textContent = err.message; }
     }
   });
@@ -933,7 +1094,7 @@ function renderProfile() {
     <div class="hint">Hesabını silmek için bütün gruplarda borç ve alacağının kapanmış olması gerekir. Silince adın ve e-postan kalıcı olarak kaldırılır.</div>
   </div>
   <button class="btn plain block" id="pf-logout">Çıkış yap</button>`}
-  <p class="footer-note">Kimkime v1.1${LOCAL ? ' · Android' : ''}</p>`;
+  <p class="footer-note">Kimkime v1.2${LOCAL ? ' · Android' : ''}</p>`;
   const drawAv = () => { $('#pf-av').innerHTML = av({ ...me, ...st }, 'lg'); };
   $('#pf-avatars').addEventListener('click', (e) => { const b = e.target.closest('[data-av]'); if (!b) return; st.avatar = b.dataset.av; $$('#pf-avatars button').forEach((x) => x.classList.toggle('on', x === b)); drawAv(); });
   $('#pf-colors').addEventListener('click', (e) => { const b = e.target.closest('[data-color]'); if (!b) return; st.color = b.dataset.color; $$('#pf-colors button').forEach((x) => x.classList.toggle('on', x === b)); drawAv(); });
@@ -995,6 +1156,225 @@ function renderKvkk() {
   </div>`;
 }
 
+/* ---------------- Yardımcılar (v1.2) ---------------- */
+// Sayıyı sıfırdan hedefe doğru sayarak gösterir
+function countUp(el, cur) {
+  const target = Number(el.dataset.count);
+  const sign = el.dataset.sign || '';
+  if (!target || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const t0 = performance.now();
+  const step = (t) => {
+    const p = Math.min(1, (t - t0) / 650);
+    const v = Math.round(target * (1 - (1 - p) ** 3));
+    el.textContent = sign + money(v, cur);
+    if (p < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function confetti() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = document.createElement('div');
+  box.className = 'confetti';
+  const colors = ['#5a6fe0', '#23966f', '#e0a36f', '#cf7fa8', '#52adc4', '#dca447'];
+  box.innerHTML = Array.from({ length: 70 }, () => {
+    const d = 1.6 + Math.random() * 1.4;
+    return `<i style="left:${Math.random() * 100}%;background:${colors[Math.floor(Math.random() * colors.length)]};--dx:${Math.round(Math.random() * 160 - 80)}px;--r:${Math.round(Math.random() * 720 - 360)}deg;animation-duration:${d}s;animation-delay:${Math.random() * 0.3}s"></i>`;
+  }).join('');
+  document.body.append(box);
+  setTimeout(() => box.remove(), 3400);
+}
+
+// Fiş fotoğrafını küçültüp JPEG'e çevirir (~150-300 KB)
+async function compressImage(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    for (const [max, q] of [[1400, 0.72], [1100, 0.6], [900, 0.5]]) {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k);
+      c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const data = c.toDataURL('image/jpeg', q);
+      if (data.length < 1400000) return data;
+    }
+    throw new Error('Fotoğraf çok büyük');
+  } finally { URL.revokeObjectURL(url); }
+}
+
+// Döviz kuru: ücretsiz, anahtarsız servis; 6 saat önbellekte tutulur
+async function fetchRate(from, to) {
+  const key = `kk_fx_${from}`;
+  try {
+    const c = JSON.parse(localStorage.getItem(key) || 'null');
+    if (c && Date.now() - c.t < 6 * 3600e3 && c.rates[to]) return c.rates[to];
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(), 6000);
+    const r = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(from)}`, { signal: ctrl.signal }).then((x) => x.json());
+    if (r.result !== 'success') return null;
+    localStorage.setItem(key, JSON.stringify({ t: Date.now(), rates: r.rates }));
+    return r.rates[to] || null;
+  } catch { return null; }
+}
+
+/* ---------------- Tanıtım ---------------- */
+function openOnboarding() {
+  if ($('.overlay') || !(location.hash === '' || location.hash === '#/')) return;
+  const slides = [
+    ['🧾', 'Masrafı ekle', 'Kim ödediyse onu seç, nasıl bölüneceğini söyle. Fiş fotoğrafı, döviz ve kalem kalem bölüşme de var.'],
+    ['🧮', 'Kim kime borçlu, anında', 'Kimkime borçları sadeleştirir. En az havaleyle herkes ödeşir.'],
+    ['💬', 'Hatırlat, ödeş', "Arkadaşına WhatsApp'tan nazikçe hatırlat, IBAN'ı tek dokunuşla kopyala. Herkes ödeşince konfeti! 🎉"],
+  ];
+  let i = 0;
+  const el = sheet('<div id="onb"></div>', { onClose: () => localStorage.setItem('kk_onb', '1') });
+  const draw = () => {
+    const [e, h, p] = slides[i];
+    $('#onb', el).innerHTML = `<div class="onb-slide"><div class="big">${e}</div><h3>${h}</h3><p>${p}</p></div>
+      <div class="dots">${slides.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="btn-row"><button class="btn plain" data-o="skip">Geç</button><button class="btn" data-o="next">${i === slides.length - 1 ? 'Başlayalım' : 'İleri'}</button></div>`;
+  };
+  draw();
+  el.addEventListener('click', (e) => {
+    const o = e.target.closest('[data-o]')?.dataset.o;
+    if (o === 'skip' || (o === 'next' && i === slides.length - 1)) return closeSheet();
+    if (o === 'next') { i++; draw(); }
+  });
+}
+
+/* ---------------- Hızlı masraf (ana sayfadan) ---------------- */
+function quickExpense() {
+  const groups = S.dash?.groups || [];
+  if (!groups.length) return openNewGroup();
+  const open = (id) => { closeSheet(); S.after = () => openExpenseSheet(); go(`#/g/${id}`); };
+  if (groups.length === 1) return open(groups[0].id);
+  const el = sheet(`<div class="sheet-head"><h3>Hangi grup?</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+    <div class="list">${groups.map((g) => `<button class="item" data-gid="${g.id}"><div class="badge-ico">${esc(g.emoji)}</div><div class="main"><div class="title">${esc(g.name)}</div><div class="sub">${g.memberCount} kişi</div></div><div class="right muted">›</div></button>`).join('')}</div>`);
+  el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-x]')) return closeSheet();
+    const b = e.target.closest('[data-gid]');
+    if (b) open(Number(b.dataset.gid));
+  });
+}
+
+/* ---------------- Arkadaşlar ---------------- */
+async function renderFriends() {
+  root.innerHTML = '<header class="topbar"><a class="icon-btn" href="#/" aria-label="Geri">←</a><h1>Arkadaşlar</h1></header><div class="sk"></div><div class="sk"></div>';
+  const d = await api('GET', '/friends');
+  S.friends = d.friends;
+  const owe = d.friends.reduce((a, f) => a + Math.max(0, -(f.totals.TRY || 0)), 0);
+  const owed = d.friends.reduce((a, f) => a + Math.max(0, f.totals.TRY || 0), 0);
+  root.innerHTML = `
+  <header class="topbar"><a class="icon-btn" href="#/" aria-label="Geri">←</a><h1>Arkadaşlar</h1></header>
+  ${d.friends.length ? `
+  <div class="stat-grid"><div class="stat"><small>Sana borçlular</small><b class="pos">${money(owed, 'TRY')}</b></div><div class="stat"><small>Senin borcun</small><b class="neg">${money(owe, 'TRY')}</b></div></div>
+  <div class="list">${d.friends.map((f, i) => {
+    const a = Object.entries(f.totals);
+    const first = a[0]?.[1] || 0;
+    return `<button class="item" data-act="openFriend" data-i="${i}">${av(f)}
+      <div class="main"><div class="title">${esc(f.name)}</div><div class="sub">${f.groups.map((g) => esc(g.emoji)).join(' ')} · ${f.groups.length} ortak grup</div></div>
+      <div class="right">${a.length ? `<small class="${first > 0 ? 'pos' : 'neg'}">${first > 0 ? 'sana borçlu' : 'borçlusun'}</small>${a.map(([c, v]) => `<span class="amt ${v > 0 ? 'pos' : 'neg'}">${money(Math.abs(v), c)}</span>`).join('<br>')}` : '<span class="chip">Ödeşildi</span>'}</div></button>`;
+  }).join('')}</div>
+  <p class="hint" style="text-align:center">Bütün gruplardaki durum kişi kişi toplanır. Borç sadeleştirme açık gruplarda hesaplaşma listesindeki tutarlar esas alınır.</p>`
+  : '<div class="card empty"><div class="e">👥</div><b>Henüz arkadaş yok</b>Bir grup kurup arkadaşlarını eklediğinde burada kişi kişi kim kime borçlu görürsün.</div>'}`;
+}
+
+function openFriend(f) {
+  const a = Object.entries(f.totals);
+  const owesMe = a.filter(([, v]) => v > 0);
+  const iOwe = a.filter(([, v]) => v < 0);
+  const fmt = (list) => list.map(([c, v]) => money(Math.abs(v), c)).join(' + ');
+  const el = sheet(`
+    <div class="sheet-head">${av(f)}<h3>${esc(f.name)}</h3><button class="icon-btn" data-x="close" aria-label="Kapat">✕</button></div>
+    <div class="card" style="text-align:center">${a.length
+      ? `${owesMe.length ? `<div class="muted">Sana borçlu</div><div class="pos pop" style="font-size:28px;font-weight:800">${fmt(owesMe)}</div>` : ''}${iOwe.length ? `<div class="muted">Senin borcun</div><div class="neg pop" style="font-size:28px;font-weight:800">${fmt(iOwe)}</div>` : ''}`
+      : '<div style="font-size:22px;font-weight:800">Ödeşmişsiniz ✨</div>'}</div>
+    <div class="section-title"><span>Ortak gruplar</span></div>
+    <div class="list">${f.groups.map((g) => `<a class="item" href="#/g/${g.id}/bakiye"><div class="badge-ico">${esc(g.emoji)}</div><div class="main"><div class="title">${esc(g.name)}</div></div>
+      <div class="right">${g.amount === 0 ? '<span class="chip">Ödeşildi</span>' : `<span class="amt ${g.amount > 0 ? 'pos' : 'neg'}">${money(Math.abs(g.amount), g.currency)}</span><small class="muted">${g.amount > 0 ? 'sana borçlu' : 'borçlusun'}</small>`}</div></a>`).join('')}</div>
+    <div class="btn-row">
+      ${owesMe.length ? '<button class="btn wa" data-x="remind">💬 Hatırlat</button>' : ''}
+      ${iOwe.length && f.iban ? '<button class="btn plain" data-x="iban">🏦 IBAN kopyala</button>' : ''}
+    </div>`);
+  el.addEventListener('click', (e) => {
+    const x = e.target.closest('[data-x]')?.dataset.x;
+    if (x === 'close') closeSheet();
+    if (x === 'remind') {
+      const where = f.groups.filter((g) => g.amount > 0).map((g) => g.name).join(', ');
+      wa(`Selam ${f.name} 👋 Kimkime'ye göre bana toplam ${fmt(owesMe)} borcun görünüyor (${where}).${S.me.iban ? `\nIBAN: ${S.me.iban}\nAlıcı: ${S.me.name}` : ''}\nMüsait olunca gönderirsen sevinirim 🙏`);
+    }
+    if (x === 'iban') copy(f.iban.replace(/\s/g, ''), 'IBAN kopyalandı');
+    if (e.target.closest('a.item')) closeSheet();
+  });
+}
+
+/* ---------------- Bildirimler ve canlı güncelleme ---------------- */
+const seenKey = () => `kk_seen_${S.me?.id}`;
+function updateBell() {
+  $$('[data-bell]').forEach((b) => { b.textContent = S.unread ? (S.unread > 9 ? '9+' : String(S.unread)) : ''; });
+}
+
+async function renderNotifications() {
+  root.innerHTML = '<header class="topbar"><a class="icon-btn" href="#/" aria-label="Geri">←</a><h1>Bildirimler</h1></header><div class="sk"></div><div class="sk"></div>';
+  const seen = Number(localStorage.getItem(seenKey()) || 0);
+  const d = await api('GET', '/notifications?since=0');
+  const canAsk = 'Notification' in window && Notification.permission === 'default';
+  root.innerHTML = `
+  <header class="topbar"><a class="icon-btn" href="#/" aria-label="Geri">←</a><h1>Bildirimler</h1></header>
+  ${canAsk ? '<div class="card" style="display:flex;gap:12px;align-items:center"><div style="font-size:28px">🔔</div><div style="flex:1"><b>Telefon bildirimleri</b><div class="muted" style="font-size:13px">Arkadaşların masraf ya da ödeme eklediğinde haber verelim.</div></div><button class="btn sm" data-act="askNotif">Aç</button></div>' : ''}
+  ${d.items.length ? `<div class="list">${d.items.map((a) => `
+    <a class="item notif ${a.id > seen ? 'unread' : ''}" href="#/g/${a.groupId}/akis">
+      <div class="badge-ico" style="font-size:18px">${esc(a.groupEmoji)}</div>
+      <div class="main"><div class="title" style="font-weight:500;white-space:normal">${esc(a.text)}</div><div class="sub">${esc(a.groupName)} · ${ago(a.at)}</div></div>
+    </a>`).join('')}</div>` : '<div class="card empty"><div class="e">🔕</div><b>Bildirim yok</b>Arkadaşların masraf ya da ödeme eklediğinde burada görünür.</div>'}`;
+  localStorage.setItem(seenKey(), String(d.latest));
+  S.lastNotified = Math.max(S.lastNotified || 0, d.latest);
+  S.unread = 0;
+  updateBell();
+}
+
+async function poll() {
+  if (LOCAL || !S.me || poll.busy) return;
+  poll.busy = true;
+  try {
+    const seen = Number(localStorage.getItem(seenKey()) || 0);
+    const r = await fetch(`/api/notifications?since=${seen}`).then((x) => (x.ok ? x.json() : null));
+    if (r) {
+      if (!seen) {
+        localStorage.setItem(seenKey(), String(r.latest));
+        S.lastNotified = r.latest;
+      } else {
+        const last = S.lastNotified || 0;
+        const fresh = last ? r.items.filter((i) => i.id > last) : [];
+        S.unread = r.items.length;
+        S.lastNotified = Math.max(last, seen, ...r.items.map((i) => i.id));
+        if (fresh.length) notifyNew(fresh);
+      }
+      updateBell();
+    }
+    const onGroup = S.g && location.hash.startsWith(`#/g/${S.g.id}`);
+    if (onGroup && !$('.overlay')) {
+      const v = await fetch(`/api/groups/${S.g.id}/version`).then((x) => (x.ok ? x.json() : null));
+      if (v && S.ver != null && v.v !== S.ver) { S.ver = v.v; await quietly(() => renderGroup(S.g.id, currentTab())); }
+    }
+  } catch { /* bağlantı yoksa bir sonraki turda yine denenir */ } finally { poll.busy = false; }
+}
+async function quietly(fn) {
+  root.classList.add('no-anim');
+  try { await fn(); } finally { setTimeout(() => root.classList.remove('no-anim'), 60); }
+}
+function notifyNew(items) {
+  const text = items.length === 1 ? items[0].text : `${items.length} yeni hareket · ${items[0].text}`;
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
+    navigator.serviceWorker.ready.then((reg) => reg.showNotification('Kimkime', { body: text, icon: '/icon.svg', tag: 'kimkime', data: { url: `/#/g/${items[0].groupId}` } })).catch(() => {});
+  } else toast(text);
+  if (!$('.overlay') && (location.hash === '' || location.hash === '#/')) quietly(renderDashboard);
+}
+if (!LOCAL) {
+  setInterval(poll, 7000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+}
+
 /* ---------------- Genel eylemler ---------------- */
 document.addEventListener('click', async (e) => {
   const tab = e.target.closest('[data-tab]');
@@ -1005,6 +1385,13 @@ document.addEventListener('click', async (e) => {
   try {
     switch (act) {
       case 'newGroup': return openNewGroup();
+      case 'quickExpense': return quickExpense();
+      case 'openFriend': return openFriend(S.friends[Number(t.dataset.i)]);
+      case 'askNotif': {
+        const p = await Notification.requestPermission();
+        toast(p === 'granted' ? 'Bildirimler açık 🔔' : 'Bildirim izni verilmedi');
+        return renderNotifications();
+      }
       case 'addExpense': return openExpenseSheet();
       case 'openExpense': return openExpenseDetail(Number(t.dataset.id));
       case 'invite': case 'shareInvite': {

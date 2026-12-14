@@ -1,5 +1,5 @@
 // Uygulama kabuğunu önbellekte tutar; API istekleri her zaman ağdan gelir.
-const CACHE = 'kimkime-v1';
+const CACHE = 'kimkime-v2';
 const SHELL = ['/', '/index.html', '/app.css', '/app.js', '/icon.svg', '/manifest.json'];
 
 self.addEventListener('install', (e) => {
@@ -25,5 +25,18 @@ self.addEventListener('fetch', (e) => {
         return res;
       })
       .catch(() => caches.match(e.request).then((r) => r || caches.match('/index.html'))),
+  );
+});
+
+// Bildirime dokununca uygulamayı ilgili grupta aç
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = e.notification.data?.url || '/';
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      const open = list.find((c) => new URL(c.url).origin === location.origin);
+      if (open) { open.navigate(url); return open.focus(); }
+      return self.clients.openWindow(url);
+    }),
   );
 });

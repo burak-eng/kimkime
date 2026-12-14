@@ -16,11 +16,25 @@ let db;
 let app;
 let dirty = false;
 
+// Veritabanı IndexedDB'de tutulur (fiş fotoğrafları için localStorage'ın 5 MB sınırı yetmez)
+const idb = new Promise((res, rej) => {
+  const r = indexedDB.open('kimkime', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('db');
+  r.onsuccess = () => res(r.result);
+  r.onerror = () => rej(r.error);
+});
+const idbGet = async (k) => { const d = await idb; return new Promise((res, rej) => { const q = d.transaction('db').objectStore('db').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); };
+const idbPut = async (k, v) => { const d = await idb; return new Promise((res, rej) => { const t = d.transaction('db', 'readwrite'); t.objectStore('db').put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); };
+
+let saving = Promise.resolve();
 function save() {
-  if (!dirty) return;
+  if (!dirty) return saving;
   dirty = false;
-  try { localStorage.setItem(DB_KEY, b64encode(db.export())); } catch (e) { console.error('Kaydedilemedi', e); }
+  const bytes = db.export();
+  saving = saving.then(() => idbPut(DB_KEY, bytes)).catch((e) => { console.error('Kaydedilemedi', e); dirty = true; });
+  return saving;
 }
+document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
 function boot(SQL, bytes) {
   sqliteShim.setup(SQL, bytes, () => { dirty = true; });
@@ -30,6 +44,7 @@ function boot(SQL, bytes) {
 
 // --- Telefona özel işlemler (giriş yerine tek kullanıcı) ---
 function localRoute(method, path, body) {
+  if (method === 'GET' && path === '/api/local/check') return { status: 200, body: { ok: true } };
   if (method === 'POST' && path === '/api/local/setup') {
     const name = String(body?.name || '').trim().slice(0, 40);
     if (!name) return { status: 400, body: { error: 'Adını yazmalısın.' } };
@@ -41,8 +56,7 @@ function localRoute(method, path, body) {
     return { status: 201, body: { ok: true } };
   }
   if (method === 'GET' && path === '/api/local/backup') {
-    save();
-    return { status: 200, body: { data: localStorage.getItem(DB_KEY) || b64encode(db.export()) } };
+    return { status: 200, body: { data: b64encode(db.export()) } };
   }
   if (method === 'POST' && path === '/api/local/restore') {
     let bytes;
@@ -76,8 +90,11 @@ function refreshSession() {
 let KK_SQL;
 const ready = (async () => {
   KK_SQL = await initSqlJs({ locateFile: () => 'sql-wasm.wasm' });
-  const saved = localStorage.getItem(DB_KEY);
-  boot(KK_SQL, saved ? b64decode(saved) : null);
+  let saved = await idbGet(DB_KEY).catch(() => null);
+  const old = localStorage.getItem(DB_KEY); // v1.1'den kalan kayıt varsa taşı
+  if (!saved && old) { saved = b64decode(old); dirty = true; }
+  boot(KK_SQL, saved || null);
+  if (old && saved) localStorage.removeItem(DB_KEY);
   refreshSession();
   save();
 })();

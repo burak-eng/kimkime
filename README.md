@@ -22,11 +22,20 @@ Ev arkadaşları, tatil grupları ve yurt odaları için **ortak masraf bölüş
 - **Tekrarlayan masraflar:** kira, aidat ve internet her ay aynı gün otomatik eklenir
 - Masraflara yorum yazma, arama ve kategori filtresi
 
+- **Döviz:** masraf € / $ / £ gibi 20'den fazla para biriminde girilebilir, güncel kur otomatik gelir (elle de değiştirilebilir)
+- **Kalem kalem bölüşme:** "pizzayı ikimiz, kolayı Can" gibi; her kalem seçilen kişiler arasında bölünür
+- **Fiş fotoğrafı:** kameradan çek ya da galeriden seç; otomatik küçültülür
+
 **Hesaplaşma**
 - **Borç sadeleştirme:** bütün borçlar en az sayıda ödemeyle kapatılır (istenirse kapatılabilir)
 - Alacaklının **IBAN'ı** tek dokunuşla kopyalanır (TR IBAN mod-97 doğrulamalı)
 - **WhatsApp ile hatırlatma** ve grup özeti paylaşma
 - Ödeme kaydı ve geri alma
+
+**Arkadaşlar ve bildirimler**
+- **Arkadaşlar sekmesi:** bütün gruplarda kişi kişi kim kime ne kadar borçlu
+- **Bildirimler:** başkaları masraf ya da ödeme eklediğinde zil rozeti, uygulama içi bildirim ve (izin verilirse) telefon bildirimi
+- **Canlı güncelleme:** biri masraf eklediğinde açık olan ekran kendiliğinden yenilenir
 
 **Grup**
 - **Davet linki** ile katılma, linki yenileme
@@ -42,6 +51,8 @@ Ev arkadaşları, tatil grupları ve yurt odaları için **ortak masraf bölüş
 
 **Arayüz**
 - Mobil öncelikli, sakin renkler, **koyu tema**
+- Yumuşak geçiş animasyonları, sayarak artan tutarlar, yükleme iskeletleri, herkes ödeşince konfeti
+- İlk açılışta kısa tanıtım; ana sayfada hızlı erişim (masraf ekle, arkadaşlar, bildirimler)
 - Telefona uygulama gibi kurulabilir (PWA)
 
 **Android uygulaması**
@@ -78,6 +89,9 @@ npm start        # http://localhost:3200
 ```
 
 Windows'ta `BASLAT.bat` dosyasına çift tıklaman yeterli. Aynı Wi-Fi'deki telefondan açmak için sunucunun yazdığı yerel IP adresini kullan.
+
+## İnternete açma (ücretsiz tünel)
+Windows'ta `YAYINLA.bat` dosyasına çift tıkla. Sunucu başlar ve Cloudflare'in ücretsiz tüneliyle `https://….trycloudflare.com` şeklinde bir adres verilir. Bilgisayar açık olduğu sürece arkadaşların bu adresten girebilir. Adres her açılışta değişir.
 
 ## Android APK'yı derleme
 Android Studio (JDK ve Android SDK) kurulu olmalı.

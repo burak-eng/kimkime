@@ -208,3 +208,72 @@ test('grup silme: yalnızca yönetici, başka kayıtlı üye yokken', async () =
   r = await sahip('DELETE', `/api/groups/${ortak}`, {});
   assert.equal(r.status, 400, 'başka kayıtlı üye varken silinemez');
 });
+
+test('v1.2: döviz, kalem kalem, fiş, arkadaşlar, bildirimler, canlı sürüm', async () => {
+  const ali = client();
+  const veli = client();
+  await ali('POST', '/api/auth/register', { name: 'Ali', email: 'ali12@ornek.com', password: '12345678', kvkk: true });
+  await veli('POST', '/api/auth/register', { name: 'Veli', email: 'veli12@ornek.com', password: '12345678', kvkk: true });
+  let r = await ali('POST', '/api/groups', { name: 'Roma', type: 'tatil', guests: ['Can'] });
+  const gid = r.data.id;
+  r = await ali('GET', `/api/groups/${gid}`);
+  await veli('POST', `/api/invite/${r.data.group.inviteCode}/join`, {});
+  r = await ali('GET', `/api/groups/${gid}`);
+  const v0 = r.data.group.version;
+  const [a, can, v] = r.data.members;
+  assert.ok(v0 > 0);
+
+  // Döviz: 100 € = 3.500 ₺ (kur 35)
+  r = await ali('POST', `/api/groups/${gid}/expenses`, {
+    description: 'Müze', amount: 350000, origCurrency: 'EUR', origAmount: 10000, payerId: a.id, splitType: 'equal',
+    split: [{ userId: a.id }, { userId: can.id }, { userId: v.id }],
+  });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.expense.origCurrency, 'EUR');
+  assert.equal(r.data.expense.origAmount, 10000);
+  r = await ali('POST', `/api/groups/${gid}/expenses`, { description: 'X', amount: 100, origCurrency: 'XYZ', origAmount: 1, payerId: a.id, split: [{ userId: a.id }] });
+  assert.equal(r.status, 400, 'bilinmeyen para birimi reddedilmeli');
+
+  // Kalem kalem: pizza 300 (Ali+Veli), içecek 120 (Can)
+  const items = [{ name: 'Pizza', amount: 30000, userIds: [a.id, v.id] }, { name: 'İçecek', amount: 12000, userIds: [can.id] }];
+  r = await ali('POST', `/api/groups/${gid}/expenses`, {
+    description: 'Akşam yemeği', amount: 42000, payerId: v.id, splitType: 'exact', items,
+    split: [{ userId: a.id, value: 15000 }, { userId: v.id, value: 15000 }, { userId: can.id, value: 12000 }],
+  });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.expense.items.length, 2);
+  r = await ali('POST', `/api/groups/${gid}/expenses`, {
+    description: 'Hatalı', amount: 50000, payerId: v.id, splitType: 'exact', items,
+    split: [{ userId: a.id, value: 50000 }],
+  });
+  assert.equal(r.status, 400, 'kalem toplamı tutara eşit değilse reddedilmeli');
+
+  // Fiş fotoğrafı: listede gelmez, detayda gelir
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+  r = await ali('POST', `/api/groups/${gid}/expenses`, { description: 'Taksi', amount: 20000, payerId: a.id, split: [{ userId: a.id }, { userId: v.id }], receipt: png });
+  const eid = r.data.expense.id;
+  assert.equal(r.data.expense.hasReceipt, true);
+  r = await ali('GET', `/api/groups/${gid}/expenses`);
+  assert.equal(r.data.expenses.find((e) => e.id === eid).receipt, undefined);
+  assert.equal(r.data.expenses.find((e) => e.id === eid).hasReceipt, true);
+  r = await ali('GET', `/api/expenses/${eid}`);
+  assert.equal(r.data.expense.receipt, png);
+  r = await ali('POST', `/api/groups/${gid}/expenses`, { description: 'Kötü', amount: 100, payerId: a.id, split: [{ userId: a.id }], receipt: 'javascript:alert(1)' });
+  assert.equal(r.status, 400, 'resim olmayan fiş reddedilmeli');
+
+  // Arkadaşlar: Veli ile Can görünmeli
+  r = await ali('GET', '/api/friends');
+  assert.equal(r.status, 200);
+  const names = r.data.friends.map((f) => f.name).sort();
+  assert.deepEqual(names, ['Can', 'Veli']);
+
+  // Bildirimler: Veli, Ali'nin hareketlerini görür; kendi hareketlerini görmez
+  r = await veli('GET', '/api/notifications?since=0');
+  assert.ok(r.data.items.length > 0);
+  assert.ok(r.data.items.every((i) => !i.text.startsWith('🤝 Veli')));
+  assert.ok(r.data.latest >= r.data.items[0].id);
+
+  // Canlı sürüm değişmiş olmalı
+  r = await veli('GET', `/api/groups/${gid}/version`);
+  assert.ok(r.data.v > v0);
+});
